@@ -358,7 +358,7 @@ function PageCard({ page, plan, pageBlob, onPlaceCorners }: { page: ScanPageReco
         )}
 
         {page.frameIndices.length > 0 && (
-          <div className="crops" style={{ ['--thumb-min' as string]: aspect >= 1 ? '76px' : '48px' }}>
+          <div className="crops" style={{ ['--crop-cols' as string]: Math.min(page.frameIndices.length, aspect >= 1 ? 8 : 12) }}>
             {page.frameIndices.map((i) => (
               <FrameThumb key={i} index={i} blob={scans.get(i)} aspect={aspect} />
             ))}

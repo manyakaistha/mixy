@@ -150,6 +150,18 @@ test('walks all six steps and persists the project', async ({ page }) => {
   // shift-range select + keyboard hold
   await films.nth(2).click({ modifiers: ['Shift'] });
   await expect(page.getByTestId('filmstrip').locator('[aria-selected="true"]')).toHaveCount(3);
+  // keyboard-only: arrow to the next drawing, '4' sets its hold, Alt+→ moves it
+  await films.first().click();
+  await page.keyboard.press('ArrowRight');
+  await expect(films.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('4');
+  await expect(films.nth(1)).toContainText('×4');
+  await page.keyboard.press('Alt+ArrowRight');
+  await expect(films.nth(2)).toContainText('×4');
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(films.nth(1)).toContainText('×4');
+  await page.keyboard.press('2');
+  await expect(page.getByTestId('stat-output-frames')).toHaveText('49');
   await page.getByTestId('play').click();
   await page.waitForTimeout(300);
   await page.getByTestId('play').click();

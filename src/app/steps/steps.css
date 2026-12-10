@@ -515,7 +515,9 @@
 }
 .crops {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--thumb-min, 76px), 1fr));
+  /* one row per sheet on desktop: no orphan crop wrapping onto its own line */
+  grid-template-columns: repeat(var(--crop-cols, 8), minmax(0, 1fr));
+  max-width: calc(var(--crop-cols, 8) * 96px);
   gap: var(--space-2);
   margin-top: var(--space-2);
 }
@@ -966,6 +968,9 @@
   .page-card {
     grid-template-columns: 72px minmax(0, 1fr);
     gap: var(--space-3);
+  }
+  .crops {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .player__tc {
     min-width: 0;

@@ -41,6 +41,17 @@ These screenshots are generated, not hand-made. To regenerate them, run `SHOTS=1
 | A5 | Toggle off-state in dark had about 1.4:1 non-text contrast (WCAG 1.4.11) | 🟡 | Off track uses `--ink-3` with a white thumb (≥3:1 in both themes) |
 | A6 | No smoke test for the non-mock path | 🟡 | A second e2e test boots without `?mock=1` and renders every step of an empty project with no page errors |
 
+## Round 3 (design-critique + accessibility-review re-run on the final screens)
+
+| # | Finding | Severity | Fix |
+|---|---|---|---|
+| 1 | Project popover (300 px) overflowed the 248 px rail and the stage painted over it, so Delete and the rows past the rail edge couldn't be clicked. Found by the new delete-project e2e. | 🔴 | `.rail { z-index: 20 }` |
+| 2 | Deleting the open project briefly set `project = null` while steps were mounted | 🔴 | Open the next project first, then delete; App shows the booting placeholder if no project |
+| 3 | Scan crops wrapped one orphan drawing onto a second row (8 crops, 7 columns) | 🟢 | Crop grid is one row per sheet (≤8 columns; 4 at 760 px) |
+| 4 | Replacing the video left old frames marked "done" | 🟡 | `setVideo` clears `extractedWith`, so Frames shows *needs attention* until re-extracted |
+| A7 | Keyboard path for holds/reorder was untested | 🟡 | e2e: ←/→ select, digit sets hold, Alt+←/→ reorders |
+| A8 | Known gaps (not fixed) | 🟢 | Toasts auto-dismiss (4 s, errors 7 s, dismissible); errors also leave inline state where it matters (sheet error, page status). The player canvas doesn't announce the current drawing. Small icon buttons are 28 px (meets the WCAG 2.2 AA 24 px target size, not the 2.5.5 AAA 44 px). |
+
 ## Keyboard map
 
 | Element | Keys |
