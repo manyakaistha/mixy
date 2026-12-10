@@ -9,6 +9,7 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { DEFAULT_EXTRACTION, DEFAULT_SHEET, DEFAULT_VIDEO_EXPORT, defaultTimeline } from '../../src/core/defaults';
 import { planSheets } from '../../src/core/layout';
 import { mmToPx } from '../../src/core/paper';
+import type { SheetSettings } from '../../src/core/types';
 import { exportVideo } from '../../src/lib/export';
 import { processScans } from '../../src/lib/scan';
 import { generateSheetsPdf } from '../../src/lib/sheets';
@@ -22,6 +23,9 @@ export interface ScanDamage {
   blurPx: number;
   jpegQuality: number;
 }
+
+/** Where the simulated drawing sits inside each cell (fractions of the cell), and its radius. */
+export const DISC = { x: 0.3, y: 0.35, r: 0.15 };
 
 /** Deterministic, well-separated colour per frame index. */
 export function frameColour(i: number): [number, number, number] {
@@ -37,8 +41,14 @@ export function frameColour(i: number): [number, number, number] {
  * frame index into each used cell, then rotate/scale/blur onto a scanner bed and save as JPEG.
  * Pages come back in reverse order to prove scan order doesn't matter.
  */
-export async function pdfToScans(pdfBytes: Uint8Array, damage: ScanDamage, frameCount: number, aspect: number): Promise<File[]> {
-  const plan = planSheets(DEFAULT_SHEET, frameCount, aspect);
+export async function pdfToScans(
+  pdfBytes: Uint8Array,
+  damage: ScanDamage,
+  frameCount: number,
+  aspect: number,
+  sheet: Partial<SheetSettings> = {},
+): Promise<File[]> {
+  const plan = planSheets({ ...DEFAULT_SHEET, ...sheet }, frameCount, aspect);
   const frames = { length: frameCount };
   const dpi = 200;
   const doc = await pdfjs.getDocument({ data: pdfBytes.slice() }).promise;
@@ -61,10 +71,11 @@ export async function pdfToScans(pdfBytes: Uint8Array, damage: ScanDamage, frame
       const [r, g, b] = frameColour(idx);
       sctx.fillStyle = `rgb(${r},${g},${b})`;
       sctx.beginPath();
+      // Off-centre (upper-left quadrant), so a crop that came out rotated would sample the wrong spot.
       sctx.arc(
-        mmToPx(cell.x + cell.width / 2, dpi),
-        mmToPx(cell.y + cell.height / 2, dpi),
-        mmToPx(Math.min(cell.width, cell.height) * 0.3, dpi),
+        mmToPx(cell.x + cell.width * DISC.x, dpi),
+        mmToPx(cell.y + cell.height * DISC.y, dpi),
+        mmToPx(Math.min(cell.width, cell.height) * DISC.r, dpi),
         0,
         Math.PI * 2,
       );
@@ -125,7 +136,7 @@ async function run(damage: ScanDamage) {
     const c = new OffscreenCanvas(bmp.width, bmp.height);
     const ctx = c.getContext('2d')!;
     ctx.drawImage(bmp, 0, 0);
-    const px = ctx.getImageData(Math.floor(bmp.width / 2) - 2, Math.floor(bmp.height / 2) - 2, 5, 5).data;
+    const px = ctx.getImageData(Math.floor(bmp.width * DISC.x) - 2, Math.floor(bmp.height * DISC.y) - 2, 5, 5).data;
     const got = [0, 1, 2].map((k) => Math.round(Array.from({ length: 25 }, (_, i) => px[i * 4 + k]).reduce((a, b) => a + b) / 25));
     const want = frameColour(index);
     const dist = Math.hypot(got[0] - want[0], got[1] - want[1], got[2] - want[2]);
@@ -164,9 +175,15 @@ async function run(damage: ScanDamage) {
 
 (window as unknown as { mixyRoundTrip: typeof run }).mixyRoundTrip = run;
 /** For the app-level spec: PDF (base64) → damaged JPEG scans (base64). */
-(window as unknown as Record<string, unknown>).mixyScanify = async (pdfB64: string, damage: ScanDamage, frameCount: number, aspect: number) => {
+(window as unknown as Record<string, unknown>).mixyScanify = async (
+  pdfB64: string,
+  damage: ScanDamage,
+  frameCount: number,
+  aspect: number,
+  sheet: Partial<SheetSettings> = {},
+) => {
   const bytes = Uint8Array.from(atob(pdfB64), (c) => c.charCodeAt(0));
-  const files = await pdfToScans(bytes, damage, frameCount, aspect);
+  const files = await pdfToScans(bytes, damage, frameCount, aspect, sheet);
   return Promise.all(
     files.map(async (f) => {
       const buf = new Uint8Array(await f.arrayBuffer());

@@ -11,8 +11,9 @@ import {
   DEFAULT_VIDEO_EXPORT,
   defaultTimeline,
 } from '../../core/defaults';
+import { suggestGrid } from '../../core/layout';
 import { newProjectId } from '../../core/sheetCode';
-import type { ExtractionSettings, ScannedFrame, SourceFrame, Timeline, VideoInfo } from '../../core/types';
+import type { ExtractionSettings, ScannedFrame, SheetSettings, SourceFrame, Timeline, VideoInfo } from '../../core/types';
 import * as store from './db';
 import type { ProjectRecord, ProjectSummary, ScanPageRecord, StepId, VideoSizePreset } from './types';
 
@@ -85,6 +86,11 @@ export function blankProject(name?: string): ProjectRecord {
   };
 }
 
+/** The project id this project's sheets carry in their codes. */
+export function sheetCodeId(p: ProjectRecord): string {
+  return p.sheetCodeId ?? p.id;
+}
+
 /** Effective sampling rate of the stored frames (drives the default hold). */
 export function samplingFps(p: ProjectRecord): number {
   const s = p.extractedWith ?? p.extraction;
@@ -94,6 +100,12 @@ export function samplingFps(p: ProjectRecord): number {
 }
 
 const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
+
+/** Best orientation and grid for `perSheet` frames of this aspect on the current paper. */
+export function fitSheetToAspect(sheet: SheetSettings, aspect: number, perSheet: number): SheetSettings {
+  const g = suggestGrid(sheet.paper, aspect, perSheet, sheet.gutterMm);
+  return { ...sheet, orientation: g.orientation, cols: g.cols, rows: g.rows };
+}
 
 /** Output size for a preset, matching the source aspect. */
 export function sizeForPreset(preset: VideoSizePreset, info: VideoInfo | null, current: { width: number; height: number }) {
@@ -291,6 +303,9 @@ export const useProject = create<ProjectState>()((set, get) => {
         videoInfo: info,
         extraction: { ...cur.extraction, startSec: 0, endSec: null },
         videoExport: { ...cur.videoExport, ...sizeForPreset(cur.videoSizePreset, info, cur.videoExport) },
+        // With a frames-per-sheet preset active, re-fit orientation + grid to this clip's aspect
+        // (16:9 → portrait 2×4, 9:16 → 4×2). A hand-set custom grid is left alone.
+        sheet: typeof cur.sheetPreset === 'number' ? fitSheetToAspect(cur.sheet, info.aspect, cur.sheetPreset) : cur.sheet,
       }));
     },
 

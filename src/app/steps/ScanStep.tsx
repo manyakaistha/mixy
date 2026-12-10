@@ -13,6 +13,7 @@ import {
   toast,
   unresolvedPages,
   useProject,
+  sheetCodeId,
   type ProjectRecord,
   type ScanPageRecord,
 } from '../../lib/store';
@@ -58,7 +59,11 @@ async function cropPage(
 }
 
 function payloadFor(p: ProjectRecord, plan: SheetPlan, sheetIndex: number): SheetCodePayload {
-  return { projectId: p.id, sheetIndex, firstFrameIndex: sheetIndex * plan.framesPerSheet, geometry: plan.geometry };
+  // Sheets of one print run share a geometry: prefer one actually read from a scan (it is what was
+  // printed, even if the settings changed since or this project started from scans alone).
+  const read = p.scanPages.find((pg) => pg.kind === 'ok' && pg.detection?.payload)?.detection?.payload;
+  const geometry = read?.geometry ?? plan.geometry;
+  return { projectId: sheetCodeId(p), sheetIndex, firstFrameIndex: sheetIndex * geometry.cols * geometry.rows, geometry };
 }
 
 export function ScanStep() {
@@ -76,9 +81,19 @@ export function ScanStep() {
       if (!results) return;
       const pages = [];
       let recovered = 0;
+      // A project with no frames and no recognised sheets yet (scan-only, or storage was cleared)
+      // adopts the project printed on the first sheet it reads, so its drawings aren't stranded.
+      const cur = useProject.getState().project ?? project;
+      let owner = sheetCodeId(cur);
+      const canAdopt = !cur.sheetCodeId && cur.sourceFrames.length === 0 && !cur.scanPages.some((pg) => pg.kind === 'ok');
+      const firstOk = results.find((r) => r.status.kind === 'ok');
+      if (canAdopt && firstOk && firstOk.status.kind === 'ok' && firstOk.status.detection.payload.projectId !== owner) {
+        owner = firstOk.status.detection.payload.projectId;
+        useProject.getState().update({ sheetCodeId: owner });
+      }
       for (const r of results) {
         const st = r.status;
-        const mine = st.kind === 'ok' && st.detection.payload.projectId === project.id;
+        const mine = st.kind === 'ok' && st.detection.payload.projectId === owner;
         const kind = st.kind === 'ok' ? (mine ? 'ok' : 'other-project') : st.kind;
         const frames = kind === 'ok' ? r.frames.filter((f) => !total || f.index < total) : [];
         recovered += frames.length;

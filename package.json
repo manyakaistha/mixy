@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Client-side mixed-media animation studio: video → printable frame sheets → scan → video.",
+  "description": "Client-side mixed-media animation studio: video \u2192 printable frame sheets \u2192 scan \u2192 video.",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
@@ -11,7 +11,8 @@
     "typecheck": "tsc -b",
     "test": "vitest run",
     "test:watch": "vitest",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "e2e:prod": "playwright test -c playwright.prod.config.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.1",

@@ -52,6 +52,11 @@ export type VideoSizePreset = '720p' | '1080p' | 'source' | 'custom';
 
 export interface ProjectRecord {
   id: string;
+  /**
+   * Project id printed in the sheet codes. Normally equals `id`; a project that starts from scans
+   * alone (fresh browser, cleared storage) adopts the id found on the first sheet it reads.
+   */
+  sheetCodeId?: string | null;
   name: string;
   createdAt: number;
   updatedAt: number;

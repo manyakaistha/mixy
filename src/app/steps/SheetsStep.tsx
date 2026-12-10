@@ -7,7 +7,7 @@ import { COPY, STEP_COPY } from '../copy';
 import { errorMessage, exporter, sheets } from '../services';
 import { StepFrame, Summary } from '../shell/StepFrame';
 import { slugify, useTask } from '../useTask';
-import { projectAspect, projectPlan, toast, useProject } from '../../lib/store';
+import { projectAspect, projectPlan, sheetCodeId, toast, useProject } from '../../lib/store';
 import {
   Button,
   Callout,
@@ -91,7 +91,7 @@ export function SheetsStep() {
       .filter((f) => f.blob);
     try {
       const bytes = await task.run((opts) =>
-        sheets.generateSheetsPdf({ frames, plan, settings: s, projectId: project.id, projectName: project.name }, opts),
+        sheets.generateSheetsPdf({ frames, plan, settings: s, projectId: sheetCodeId(project), projectName: project.name }, opts),
       );
       if (!bytes) return;
       exporter.downloadBlob(new Blob([bytes as BlobPart], { type: 'application/pdf' }), `${slugify(project.name)}-sheets.pdf`);
@@ -129,7 +129,7 @@ export function SheetsStep() {
                     sheetIndex={page}
                     sheetCount={sheetCount}
                     frameCount={frameCount}
-                    projectId={project.id}
+                    projectId={sheetCodeId(project)}
                     projectName={project.name}
                     frameBlob={(i) => blobs.source.get(i)}
                   />

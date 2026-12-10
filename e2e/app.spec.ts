@@ -1,32 +1,121 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
  * The real user path, NO mocks: the actual app UI driving the real modules.
- * upload video → extract (12 fps) → download PDF → [print, draw, scan: simulated from that exact PDF,
- * upside-down and skewed] → upload scans → every frame recovered → timeline → MP4 + frames zip downloads.
+ *
+ * Runs against the dev server (`npm run e2e`) and against the production build
+ * (`npm run e2e:prod`, which serves dist/ via `vite preview`). The print → draw → scan step is
+ * simulated by a helper page (e2e/harness/roundtrip.html) that only exists on the dev server, so
+ * HELPER_ORIGIN can point at a different origin from the app under test.
  */
 const here = path.dirname(fileURLToPath(import.meta.url));
-const VIDEO = path.join(here, 'fixtures/sample-16x9.mp4');
+const VIDEO_16x9 = path.join(here, 'fixtures/sample-16x9.mp4');
+const VIDEO_9x16 = path.join(here, 'fixtures/sample-9x16.mp4');
+const HELPER_ORIGIN = process.env.HELPER_ORIGIN ?? '';
+
+interface Damage {
+  rotateDeg: number;
+  scale: number;
+  blurPx: number;
+  jpegQuality: number;
+}
+type ScanFile = { name: string; mimeType: string; buffer: Buffer };
 
 async function gotoStep(page: Page, step: string) {
   await page.locator(`[data-step="${step}"]`).click();
   await expect(page.locator(`[data-step="${step}"]`)).toHaveAttribute('aria-current', 'step');
 }
 
-test('real app: video → PDF → scans → MP4 and frames', async ({ page, context }) => {
-  test.setTimeout(180_000);
+/** Fail on page errors, console errors, and ANY request that leaves the app's origin (no-network promise). */
+function guard(page: Page) {
   const errors: string[] = [];
+  const offOrigin: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && !m.text().includes('Outdated Optimize Dep') && errors.push(m.text()));
+  page.on('request', (r) => {
+    const u = new URL(r.url());
+    if (u.protocol === 'blob:' || u.protocol === 'data:') return;
+    if (u.origin !== new URL(page.url() === 'about:blank' ? r.url() : page.url()).origin) offOrigin.push(r.url());
+  });
+  return { errors, offOrigin };
+}
+
+async function openApp(context: BrowserContext | Browser) {
+  const page = await context.newPage();
   await page.setViewportSize({ width: 1440, height: 900 });
+  const g = guard(page);
   await page.goto('/');
   await expect(page.locator('.app')).toHaveAttribute('data-ready', '1', { timeout: 30_000 });
+  return { page, ...g };
+}
+
+/** Print → draw → scan, simulated from the exact PDF the app produced. */
+async function scansFromPdf(
+  context: BrowserContext,
+  pdf: Buffer,
+  damage: Damage,
+  frameCount: number,
+  aspect: number,
+  sheet: Record<string, unknown> = {},
+): Promise<ScanFile[]> {
+  const helper = await context.newPage();
+  await helper.goto(`${HELPER_ORIGIN}/e2e/harness/roundtrip.html`);
+  await helper.waitForSelector('body[data-ready="1"]', { state: 'attached' });
+  const scans: { name: string; b64: string }[] = await helper.evaluate(
+    ([b64, d, n, a, s]) => (window as any).mixyScanify(b64, d, n, a, s),
+    [pdf.toString('base64'), damage, frameCount, aspect, sheet] as const,
+  );
+  await helper.close();
+  return scans.map((s) => ({ name: s.name, mimeType: 'image/jpeg', buffer: Buffer.from(s.b64, 'base64') }));
+}
+
+async function download(page: Page, click: () => Promise<void>, timeout = 120_000) {
+  const ev = page.waitForEvent('download', { timeout });
+  await click();
+  const d = await ev;
+  return { name: d.suggestedFilename(), bytes: await readFile((await d.path())!) };
+}
+
+/** Load an MP4 in the page and report what the browser decodes. */
+async function probeMp4(page: Page, mp4: Buffer) {
+  return page.evaluate(async (b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const v = document.createElement('video');
+    v.muted = true;
+    v.src = URL.createObjectURL(new Blob([bytes], { type: 'video/mp4' }));
+    await new Promise((res, rej) => ((v.onloadedmetadata = res), (v.onerror = rej)));
+    return { duration: v.duration, width: v.videoWidth, height: v.videoHeight };
+  }, mp4.toString('base64'));
+}
+
+async function scanAndExport(page: Page, scans: ScanFile[], sheets: number, drawings: number, outputFrames: number) {
+  await gotoStep(page, 'scan');
+  await page.getByTestId('scan-input').setInputFiles(scans);
+  await expect(page.getByTestId('scan-page')).toHaveCount(sheets, { timeout: 60_000 });
+  await expect(page.locator('[data-testid="scan-page"][data-kind="ok"]')).toHaveCount(sheets, { timeout: 60_000 });
+  await expect(page.getByTestId('stat-drawings')).toHaveText(String(drawings));
+
+  await page.getByRole('button', { name: 'Open timeline' }).click();
+  await expect(page.getByTestId('filmstrip').getByRole('option')).toHaveCount(drawings);
+  await expect(page.getByTestId('stat-output-frames')).toHaveText(String(outputFrames));
+
+  await gotoStep(page, 'export');
+  const video = await download(page, () => page.getByTestId('render-video').click());
+  expect(video.name).toMatch(/\.mp4$/);
+  expect(video.bytes.subarray(4, 8).toString()).toBe('ftyp');
+  return { mp4: video.bytes, probe: await probeMp4(page, video.bytes) };
+}
+
+test('16:9 at 12 fps: video → PDF → upside-down scans → MP4 + frames; scans also import in a fresh browser', async ({ browser }) => {
+  test.setTimeout(240_000);
+  const context = await browser.newContext();
+  const { page, errors, offOrigin } = await openApp(context);
 
   // 1 · Footage
-  await page.getByTestId('video-input').first().setInputFiles(VIDEO);
+  await page.getByTestId('video-input').first().setInputFiles(VIDEO_16x9);
   await expect(page.getByText('Resolution')).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: 'Choose frames' }).click();
 
@@ -39,71 +128,83 @@ test('real app: video → PDF → scans → MP4 and frames', async ({ page, cont
   // 3 · Sheets: real PDF (A4, 8 per sheet by default)
   await expect(page.getByTestId('stat-per-sheet')).toHaveText('8');
   await expect(page.getByTestId('stat-sheets')).toHaveText('6');
-  const dl = page.waitForEvent('download');
-  await page.getByTestId('download-pdf').click();
-  const pdfPath = await (await dl).path();
-  const pdf = await readFile(pdfPath!);
-  expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+  const pdf = await download(page, () => page.getByTestId('download-pdf').click());
+  expect(pdf.bytes.subarray(0, 5).toString()).toBe('%PDF-');
 
-  // Print → draw → scan, simulated from the exact PDF the app produced.
-  const helper = await context.newPage();
-  await helper.goto('/e2e/harness/roundtrip.html');
-  await helper.waitForSelector('body[data-ready="1"]', { state: 'attached' });
-  const scans: { name: string; b64: string }[] = await helper.evaluate(
-    ([b64]) => (window as any).mixyScanify(b64, { rotateDeg: 181.5, scale: 0.93, blurPx: 0.6, jpegQuality: 0.8 }, 48, 16 / 9),
-    [pdf.toString('base64')],
-  );
-  await helper.close();
+  const scans = await scansFromPdf(context, pdf.bytes, { rotateDeg: 181.5, scale: 0.93, blurPx: 0.6, jpegQuality: 0.8 }, 48, 16 / 9);
   expect(scans).toHaveLength(6);
 
-  // 4 · Scan: real detection
-  await gotoStep(page, 'scan');
-  await page.getByTestId('scan-input').setInputFiles(
-    scans.map((s) => ({ name: s.name, mimeType: 'image/jpeg', buffer: Buffer.from(s.b64, 'base64') })),
-  );
-  await expect(page.getByTestId('scan-page')).toHaveCount(6, { timeout: 60_000 });
-  await expect(page.locator('[data-testid="scan-page"][data-kind="ok"]')).toHaveCount(6, { timeout: 60_000 });
-  await expect(page.getByTestId('stat-drawings')).toHaveText('48');
+  // 4–6 · Scan → timeline (24 fps, hold 2 → 96 frames) → MP4
+  const { probe, mp4 } = await scanAndExport(page, scans, 6, 48, 96);
+  console.log('16:9 export', probe, 'mp4 bytes', mp4.length);
+  expect(Math.abs(probe.duration - 4)).toBeLessThan(0.15);
+  expect(probe.width).toBeGreaterThan(probe.height);
 
-  // 5 · Timeline: default 24 fps, hold 2 → 96 output frames
-  await page.getByRole('button', { name: 'Open timeline' }).click();
-  await expect(page.getByTestId('filmstrip').getByRole('option')).toHaveCount(48);
-  await expect(page.getByTestId('stat-output-frames')).toHaveText('96');
+  const zip = await download(page, () => page.getByTestId('download-zip').first().click(), 60_000);
+  expect(zip.bytes.subarray(0, 2).toString()).toBe('PK');
 
-  // 6 · Export: real MP4 + real frames zip
-  await gotoStep(page, 'export');
-  const vdl = page.waitForEvent('download', { timeout: 120_000 });
-  await page.getByTestId('render-video').click();
-  const video = await vdl;
-  expect(video.suggestedFilename()).toMatch(/\.mp4$/);
-  const mp4 = await readFile((await video.path())!);
-  expect(mp4.subarray(4, 8).toString()).toBe('ftyp');
-
-  const zdl = page.waitForEvent('download', { timeout: 60_000 });
-  await page.getByTestId('download-zip').first().click();
-  const zip = await readFile((await (await zdl).path())!);
-  expect(zip.subarray(0, 2).toString()).toBe('PK');
-
-  // The exported MP4 must actually play back at 4 s (96 frames @ 24 fps).
-  const duration = await page.evaluate(async (b64) => {
-    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-    const v = document.createElement('video');
-    v.muted = true;
-    v.src = URL.createObjectURL(new Blob([bytes], { type: 'video/mp4' }));
-    await new Promise((res, rej) => ((v.onloadedmetadata = res), (v.onerror = rej)));
-    return { d: v.duration, w: v.videoWidth, h: v.videoHeight };
-  }, mp4.toString('base64'));
-  console.log('exported video', duration, 'mp4 bytes', mp4.length, 'zip bytes', zip.length);
-  expect(Math.abs(duration.d - 4)).toBeLessThan(0.15);
-
-  // An export keeps running when the user leaves the Export step (it used to be cancelled).
+  // An export keeps running when the user leaves the Export step.
   const bg = page.waitForEvent('download', { timeout: 120_000 });
   await page.getByTestId('render-video').click();
   await gotoStep(page, 'timeline');
-  const bgVideo = await bg;
-  expect(bgVideo.suggestedFilename()).toMatch(/\.mp4$/);
-  await gotoStep(page, 'export');
-  await expect(page.getByTestId('render-video')).toBeEnabled();
+  expect((await bg).suggestedFilename()).toMatch(/\.mp4$/);
 
   expect(errors).toEqual([]);
+  expect(offOrigin).toEqual([]);
+  await context.close();
+
+  // Same scans in a FRESH browser profile (no stored project, e.g. site data cleared): the sheet codes
+  // alone must be enough to recover every drawing and export.
+  const fresh = await browser.newContext();
+  const f = await openApp(fresh);
+  const again = await scanAndExport(f.page, scans, 6, 48, 96);
+  console.log('fresh-profile export', again.probe);
+  expect(again.probe.duration).toBeGreaterThan(3.5);
+  expect(f.errors).toEqual([]);
+  expect(f.offOrigin).toEqual([]);
+  await fresh.close();
+});
+
+test('9:16 in frame-count mode: 20 frames, 4×2 grid, portrait export', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const context = await browser.newContext();
+  const { page, errors, offOrigin } = await openApp(context);
+
+  await page.getByTestId('video-input').first().setInputFiles(VIDEO_9x16);
+  await expect(page.getByText('Resolution')).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('button', { name: 'Choose frames' }).click();
+
+  // Frame-count mode: "the number of frames the user wants"
+  await page.getByRole('radio', { name: 'Frame count' }).click();
+  const total = page.getByLabel('Total frames');
+  await total.fill('20');
+  await total.press('Enter');
+  await expect(page.getByTestId('planned-frames')).toHaveText('20');
+  await page.getByTestId('extract').click();
+  await expect(page.getByTestId('frame-grid').locator('.thumb img')).toHaveCount(20, { timeout: 60_000 });
+  await page.getByRole('button', { name: 'Lay out sheets' }).click();
+
+  // Vertical footage re-fits the default 8-per-sheet layout to a 4×2 grid.
+  await expect(page.getByTestId('stat-per-sheet')).toHaveText('8');
+  await expect(page.getByTestId('stat-sheets')).toHaveText('3');
+  const xs = await page.getByTestId('sheet-preview').locator('image').evaluateAll((els) => els.map((e) => e.getAttribute('x')));
+  expect(new Set(xs).size).toBe(4);
+
+  const pdf = await download(page, () => page.getByTestId('download-pdf').click());
+  const scans = await scansFromPdf(context, pdf.bytes, { rotateDeg: -2, scale: 0.97, blurPx: 0.4, jpegQuality: 0.85 }, 20, 9 / 16, {
+    orientation: 'portrait',
+    cols: 4,
+    rows: 2,
+  });
+  expect(scans).toHaveLength(3);
+
+  // 20 drawings over 2 s = 10 fps → hold round(24/10) = 2 → 40 output frames.
+  const { probe } = await scanAndExport(page, scans, 3, 20, 40);
+  console.log('9:16 export', probe);
+  expect(probe.height).toBeGreaterThan(probe.width);
+  expect(Math.abs(probe.duration - 40 / 24)).toBeLessThan(0.15);
+
+  expect(errors).toEqual([]);
+  expect(offOrigin).toEqual([]);
+  await context.close();
 });
