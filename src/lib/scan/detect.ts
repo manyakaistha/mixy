@@ -20,6 +20,7 @@ export interface DetectDebug {
   workScale: number;
   candidates: FinderCandidate[];
   triplesTried: number;
+  attempts?: unknown[];
   timings: Record<string, number>;
 }
 
@@ -28,6 +29,8 @@ interface Triple {
   tr: FinderCandidate;
   bl: FinderCandidate;
   score: number;
+  /** Triangle size in module² (d1·d2 / m²). */
+  area: number;
 }
 
 function dist(a: Point, b: Point): number {
@@ -35,7 +38,7 @@ function dist(a: Point, b: Point): number {
 }
 
 /** Rank TL/TR/BL assignments of finder candidates by geometric plausibility. */
-export function rankTriples(cands: FinderCandidate[], max = 8): Triple[] {
+export function rankTriples(cands: FinderCandidate[], max = 12): Triple[] {
   const top = [...cands].sort((a, b) => b.score - a.score).slice(0, 40);
   const out: Triple[] = [];
   for (const a of top) {
@@ -63,16 +66,15 @@ export function rankTriples(cands: FinderCandidate[], max = 8): Triple[] {
         if (Math.abs(cos) > 0.35) continue;
         const cross = v1.x * v2.y - v1.y * v2.x;
         const [tr, bl] = cross > 0 ? [b, c] : [c, b];
-        const score =
-          (a.score + b.score + c.score) / 3 -
-          Math.abs(cos) * 1.5 -
-          (mMax / mMin - 1) * 0.5 +
-          // Prefer the biggest plausible triangle: real markers sit at the page corners.
-          0.15 * Math.min(1, (d1 * d2) / (6000 * mAvg * mAvg));
-        out.push({ tl: a, tr, bl, score });
+        const score = (a.score + b.score + c.score) / 3 - Math.abs(cos) * 1.5 - (mMax / mMin - 1) * 0.5;
+        out.push({ tl: a, tr, bl, score, area: (d1 * d2) / (mAvg * mAvg) });
       }
     }
   }
+  // Prefer the biggest plausible triangle: real markers sit at the page corners, fake
+  // finder-like artwork can only be inside them.
+  const maxArea = Math.max(1, ...out.map((t) => t.area));
+  for (const t of out) t.score += 0.5 * (t.area / maxArea);
   out.sort((x, y) => y.score - x.score);
   return out.slice(0, max);
 }
@@ -207,6 +209,10 @@ export function homographyFromCorners(corners: Record<MarkerCorner, Point>, page
 interface Attempt {
   detection: SheetDetection;
   hasPayload: boolean;
+  /** Marker spacing agrees with the decoded page geometry. */
+  consistent: boolean;
+  /** max |log(measured / printed)| of the marker spacings (in finder-size units). */
+  scaleErr: number;
 }
 
 export function detectSheetImpl(image: RgbaImage, debug?: DetectDebug): SheetDetection | null {
@@ -240,21 +246,35 @@ export function detectSheetImpl(image: RgbaImage, debug?: DetectDebug): SheetDet
   const finderCores = new Set(cands.map((c) => c.coreId));
   const grid = new BlobGrid(comps.blobs, 64);
 
+  // Among triples whose code decodes, the one whose marker spacing best matches the decoded
+  // geometry wins; without any decode, the best-scoring geometric triple.
   let best: Attempt | null = null;
-  for (let ti = 0; ti < Math.min(triples.length, 6); ti++) {
+  const rank = (a: Attempt) => (a.hasPayload ? (a.consistent ? 2 : 1) : 0);
+  const better = (a: Attempt, b: Attempt) =>
+    rank(a) !== rank(b) ? rank(a) > rank(b) : a.hasPayload ? a.scaleErr < b.scaleErr : a.detection.confidence > b.detection.confidence;
+  const codeCache = new Map<number, ReturnType<typeof readSheetCode>>();
+  for (let ti = 0; ti < triples.length; ti++) {
     const t = triples[ti];
     if (debug) debug.triplesTried = ti + 1;
-    const attempt = evaluateTriple(t, k, gray, comps, grid, bin, finderCores);
-    if (!best || (attempt.hasPayload && !best.hasPayload) || (attempt.hasPayload === best.hasPayload && attempt.detection.confidence > best.detection.confidence)) {
-      best = attempt;
-    }
-    if (attempt.hasPayload) break;
+    const attempt = evaluateTriple(t, k, gray, comps, grid, bin, finderCores, codeCache);
+    if (!best || better(attempt, best)) best = attempt;
+    if (debug) (debug.attempts ??= []).push({ score: t.score, tl: [t.tl.x, t.tl.y], tr: [t.tr.x, t.tr.y], bl: [t.bl.x, t.bl.y], br: attempt.detection.corners.br, payload: attempt.hasPayload, consistent: attempt.consistent, scaleErr: attempt.scaleErr });
+    if (attempt.hasPayload && attempt.scaleErr < 0.06) break;
   }
   lap('triples+code');
   return best ? best.detection : null;
 }
 
-function evaluateTriple(t: Triple, k: number, gray: GrayImage, comps: Components, grid: BlobGrid, bin: Uint8Array, finderCores: Set<number>): Attempt {
+function evaluateTriple(
+  t: Triple,
+  k: number,
+  gray: GrayImage,
+  comps: Components,
+  grid: BlobGrid,
+  bin: Uint8Array,
+  finderCores: Set<number>,
+  codeCache: Map<number, ReturnType<typeof readSheetCode>>,
+): Attempt {
   const module = ((t.tl.module + t.tr.module + t.bl.module) / 3) * k;
   const refineF = (c: FinderCandidate) => refineCentroid(gray, c.x * k, c.y * k, 2.0 * c.module * k, 1.0 * c.module * k);
   const corners: Record<MarkerCorner, Point> = {
@@ -276,23 +296,34 @@ function evaluateTriple(t: Triple, k: number, gray: GrayImage, comps: Components
   const wProv = round01(2 * MARKER_INSET + (dist(corners.tl, corners.tr) + dist(corners.bl, corners.br)) / 2 / pxPerMm);
   const hProv = round01(2 * MARKER_INSET + (dist(corners.tl, corners.bl) + dist(corners.tr, corners.br)) / 2 / pxPerMm);
   const hp = homographyFromCorners(corners, wProv, hProv, haveBr);
-  const code = readSheetCode(gray, (x, y) => applyH(hp, x, y), markerMm(wProv, hProv).bl);
+  // The code sits next to BL, so its read depends (almost) only on which candidate is BL.
+  let code = codeCache.get(t.bl.coreId);
+  if (code === undefined) {
+    code = readSheetCode(gray, (x, y) => applyH(hp, x, y), markerMm(wProv, hProv).bl);
+    codeCache.set(t.bl.coreId, code);
+  }
 
   const finderScore = (t.tl.score + t.tr.score + t.bl.score) / 3;
   let confidence = Math.max(0, Math.min(1, 0.5 + 0.5 * t.score)) * (0.6 + 0.4 * finderScore) * (haveBr ? 1 : 0.8);
   if (!code) {
     return {
       hasPayload: false,
+      consistent: false,
+      scaleErr: Infinity,
       detection: { corners, homography: hp, payload: null, confidence: confidence * 0.6 },
     };
   }
   const payload: SheetCodePayload = code.payload;
   const { pageWidthMm: W, pageHeightMm: H } = payload.geometry;
-  // Consistency between printed geometry and what we measured.
-  const ratioErr = Math.abs(Math.log(wProv - 2 * MARKER_INSET) - Math.log(hProv - 2 * MARKER_INSET) - (Math.log(W - 2 * MARKER_INSET) - Math.log(H - 2 * MARKER_INSET)));
-  if (ratioErr > 0.2) confidence *= 0.6;
+  // Consistency between the printed geometry and the measured marker spacing (in finder-size
+  // units, so independent of scan resolution). Perspective up to a few % stays well inside ±18%.
+  const errW = Math.abs(Math.log((wProv - 2 * MARKER_INSET) / (W - 2 * MARKER_INSET)));
+  const errH = Math.abs(Math.log((hProv - 2 * MARKER_INSET) / (H - 2 * MARKER_INSET)));
+  const scaleErr = Math.max(errW, errH);
+  const consistent = scaleErr < 0.18;
+  if (!consistent) confidence *= 0.3;
   const homography = homographyFromCorners(corners, W, H, haveBr);
-  return { hasPayload: true, detection: { corners, homography, payload, confidence } };
+  return { hasPayload: true, consistent, scaleErr, detection: { corners, homography, payload, confidence } };
 }
 
 function round01(n: number): number {

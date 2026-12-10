@@ -95,44 +95,41 @@ export function findFinderCandidates(c: Components, bin: Uint8Array, minModule =
     for (const [dx, dy] of dirs) {
       const ra = castRay(c, bin, b.cx, b.cy, dx, dy, maxLen, b.id);
       const rb = castRay(c, bin, b.cx, b.cy, -dx, -dy, maxLen, b.id);
-      if (!ra || !rb || Number.isNaN(ra.t2) || Number.isNaN(rb.t2)) {
+      // A ray may be clipped by the image edge inside the gap (t2 = NaN), but not both of a pair.
+      if (!ra || !rb || (Number.isNaN(ra.t2) && !ra.clipped) || (Number.isNaN(rb.t2) && !rb.clipped) || (ra.clipped && rb.clipped)) {
         fail = true;
         break;
       }
       lines.push({ a: ra, b: rb });
     }
     if (fail) continue;
-    const ringIds = new Set(lines.flatMap((l) => [l.a.ringLabel, l.b.ringLabel]));
+    const ringIds = new Set(lines.flatMap((l) => [l.a.ringLabel, l.b.ringLabel]).filter((id) => id >= 0));
     if (ringIds.size !== 1) continue;
     const ringId = [...ringIds][0];
     let worst = 0;
-    let uSum = 0;
-    let uN = 0;
     let clipped = false;
+    // Total finder width along each line (7 modules / cos of the angle to the square's axis).
+    const L: number[] = [];
     for (const { a, b: r } of lines) {
       if (!a.clipped && !r.clipped) {
         const runs = [a.t3 - a.t2, a.t2 - a.t1, a.t1 + r.t1, r.t2 - r.t1, r.t3 - r.t2];
         const u = (a.t3 + r.t3) / 7;
         worst = Math.max(worst, runError(runs, [1, 1, 3, 1, 1], u));
-        uSum += u;
-        uN++;
+        L.push(a.t3 + r.t3);
       } else {
         clipped = true;
         const full = a.clipped ? r : a;
         const cut = a.clipped ? a : r;
-        if (full.clipped) {
-          worst = Infinity;
-          break;
-        }
         const u = full.t3 / 3.5;
-        const runs = [full.t3 - full.t2, full.t2 - full.t1, full.t1 + cut.t1, cut.t2 - cut.t1];
-        worst = Math.max(worst, runError(runs, [1, 1, 3, 1], u));
-        uSum += u;
-        uN++;
+        // The cut side keeps the core half and either the whole gap (ring clipped) or part of it.
+        const runs = [full.t3 - full.t2, full.t2 - full.t1, full.t1 + cut.t1];
+        if (!Number.isNaN(cut.t2)) runs.push(cut.t2 - cut.t1);
+        worst = Math.max(worst, runError(runs, [1, 1, 3, 1].slice(0, runs.length), u));
+        L.push(2 * full.t3);
       }
     }
-    if (!(worst < 0.75) || uN === 0) continue;
-    const module = uSum / uN;
+    if (!(worst < 0.75)) continue;
+    const module = moduleFromWidths((L[0] + L[2]) / 2, (L[1] + L[3]) / 2);
     if (module < minModule) continue;
     if (seen.has(ringId)) continue;
     seen.add(ringId);
@@ -147,6 +144,19 @@ export function findFinderCandidates(c: Components, bin: Uint8Array, minModule =
     });
   }
   return out;
+}
+
+/**
+ * Module size from the mean widths along two orthogonal line pairs 45° apart. For a square of
+ * side c seen along directions at δ and 45°−δ from its axes, widths are c/cos δ and c/cos(45°−δ);
+ * solving gives c independent of the (unknown) rotation. Naively averaging would overestimate the
+ * module by up to ~20% because diagonal widths are √2 longer.
+ */
+export function moduleFromWidths(w1: number, w2: number): number {
+  const a = Math.min(w1, w2);
+  const b = Math.max(w1, w2);
+  const c = 1 / Math.sqrt(1 / (a * a) + (Math.SQRT2 / b - 1 / a) ** 2);
+  return c / 7;
 }
 
 function isCoreShape(b: Blob, minModule: number): boolean {
