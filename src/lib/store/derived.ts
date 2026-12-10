@@ -60,7 +60,7 @@ export function stepState(p: ProjectRecord | null, step: StepId): StepState {
     case 'footage':
       return p.videoInfo ? 'done' : 'upcoming';
     case 'frames':
-      if (p.sourceFrames.length && p.extractedWith && !sameExtraction(p.extractedWith, p.extraction)) return 'attention';
+      if (p.sourceFrames.length && !sameExtraction(p.extractedWith, p.extraction)) return 'attention';
       return p.sourceFrames.length ? 'done' : 'upcoming';
     case 'sheets':
       if (p.sourceFrames.length && projectPlan(p).error) return 'attention';

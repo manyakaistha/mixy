@@ -81,6 +81,25 @@ test('walks all six steps and persists the project', async ({ page }) => {
   await expect(page.getByTestId('stat-per-sheet')).toHaveText('8');
   await expect(page.getByTestId('stat-sheets')).toHaveText('6');
   await expect(page.getByTestId('sheet-preview').locator('image')).toHaveCount(8);
+  // planSheets RangeError → error state, dashes, no PDF
+  await page.getByRole('switch', { name: 'Custom grid' }).click();
+  await page.getByLabel('Columns').fill('12');
+  await page.getByLabel('Columns').press('Enter');
+  await page.getByLabel('Rows').fill('16');
+  await page.getByLabel('Rows').press('Enter');
+  await expect(page.getByTestId('sheet-error')).toBeVisible();
+  await expect(page.getByTestId('stat-per-sheet')).toHaveText('—');
+  await expect(page.getByTestId('download-pdf')).toBeDisabled();
+  await page.getByRole('switch', { name: 'Custom grid' }).click();
+  await expect(page.getByTestId('stat-per-sheet')).toHaveText('8');
+  // requested frame width too large → clamped flag
+  await page.getByRole('radio', { name: 'Set width' }).click();
+  await page.getByRole('spinbutton', { name: 'Frame width' }).fill('200');
+  await page.getByRole('spinbutton', { name: 'Frame width' }).press('Enter');
+  await expect(page.getByText('Too big for this grid')).toBeVisible();
+  await page.getByRole('radio', { name: 'Auto (largest)' }).click();
+  await expect(page.getByText('Too big for this grid')).toHaveCount(0);
+
   const pdfDownload = page.waitForEvent('download');
   await page.getByTestId('download-pdf').click();
   const pdf = await pdfDownload;
@@ -178,6 +197,43 @@ test('boots without mocks and every step renders with partial data', async ({ pa
     await gotoStep(page, step);
     await expect(page.locator('#step-title')).toBeVisible();
   }
+  expect(errors).toEqual([]);
+});
+
+test('creates, renames and deletes projects with a confirm', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await page.goto('/?mock=1');
+  await expect(page.locator('.app')).toHaveAttribute('data-ready', '1', { timeout: 30_000 });
+  const rename = async (name: string) => {
+    await page.getByTestId('project-switcher').click();
+    await page.getByTestId('project-rename').fill(name);
+    await page.getByTestId('project-rename').press('Enter');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('project-name')).toHaveText(name);
+  };
+  await rename('Keep me');
+  await page.getByTestId('project-switcher').click();
+  await page.getByRole('button', { name: 'New project' }).click();
+  await expect(page.getByTestId('project-name')).toHaveText('Untitled project');
+  await rename('Delete me');
+  await page.getByTestId('project-switcher').click();
+  await page.getByRole('button', { name: 'Delete project: Delete me' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Delete “Delete me”?' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Delete project' }).click();
+  await expect(page.getByTestId('project-name')).toHaveText('Keep me');
+  await expect(page.getByText('This step hit a snag')).toHaveCount(0);
+  await page.getByTestId('project-switcher').click();
+  await expect(page.locator('.switcher__row')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await waitSaved(page);
+  await page.reload();
+  await expect(page.locator('.app')).toHaveAttribute('data-ready', '1', { timeout: 30_000 });
+  await expect(page.getByTestId('project-name')).toHaveText('Keep me');
+  await page.getByTestId('project-switcher').click();
+  await expect(page.locator('.switcher__row')).toHaveCount(1);
   expect(errors).toEqual([]);
 });
 

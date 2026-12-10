@@ -27,7 +27,7 @@ export function useTask(): TaskHandle {
     setRunning(true);
     setProgress({ phase: 'Starting', done: 0, total: 0 });
     try {
-      return await fn({
+      const result = await fn({
         signal: c.signal,
         onProgress: (p) => {
           const now = performance.now();
@@ -37,6 +37,8 @@ export function useTask(): TaskHandle {
           }
         },
       });
+      // A module may resolve with partial results after an abort: treat that as cancelled too.
+      return c.signal.aborted ? undefined : result;
     } catch (e) {
       if (isAbort(e) || c.signal.aborted) return undefined;
       throw e;

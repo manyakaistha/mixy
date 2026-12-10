@@ -241,19 +241,25 @@ export const useProject = create<ProjectState>()((set, get) => {
     },
 
     async deleteProject(id) {
-      if (saveTimer && get().project?.id === id) {
-        clearTimeout(saveTimer);
-        saveTimer = null;
+      // Switch away first (never leave `project` null while steps are mounted), then delete.
+      if (get().project?.id === id) {
+        if (saveTimer) {
+          clearTimeout(saveTimer);
+          saveTimer = null;
+        }
+        const nextId = get().projects.find((p) => p.id !== id)?.id;
+        const next = nextId ? await store.getProject(nextId) : undefined;
+        if (next) {
+          await open(next);
+        } else {
+          const p = blankProject();
+          await track(store.putProject(p));
+          await open(p);
+          set((s) => ({ projects: upsertSummary(s.projects, summarize(p)) }));
+        }
       }
       await track(store.deleteProject(id));
-      const rest = get().projects.filter((p) => p.id !== id);
-      set({ projects: rest });
-      if (get().project?.id === id) {
-        set({ project: null });
-        const next = rest[0] ? await store.getProject(rest[0].id) : undefined;
-        if (next) await open(next);
-        else await get().newProject();
-      }
+      set((s) => ({ projects: s.projects.filter((p) => p.id !== id) }));
     },
 
     renameProject(name) {
@@ -280,6 +286,8 @@ export const useProject = create<ProjectState>()((set, get) => {
       patch((cur) => ({
         name,
         video: { name: file.name ?? 'video', size: file.size, type: file.type },
+        // frames from a previous clip are now stale until extracted again
+        extractedWith: null,
         videoInfo: info,
         extraction: { ...cur.extraction, startSec: 0, endSec: null },
         videoExport: { ...cur.videoExport, ...sizeForPreset(cur.videoSizePreset, info, cur.videoExport) },

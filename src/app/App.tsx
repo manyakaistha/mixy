@@ -64,7 +64,7 @@ export function App() {
       </a>
       <Rail />
       <main id="main" className="stage" tabIndex={-1}>
-        {!ready ? (
+        {!ready || (!bootError && !projectId) ? (
           <div className="booting" aria-busy="true" />
         ) : bootError ? (
           <EmptyState
