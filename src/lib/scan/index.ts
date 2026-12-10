@@ -93,6 +93,15 @@ export async function applyPayload(
   return applyPayloadImpl(result, payload, corners, opts);
 }
 
+/**
+ * Confidence guide for the UI: ≥ REVIEW_CONFIDENCE = all four markers agree with the printed
+ * geometry; between AUTO_CROP_MIN_CONFIDENCE and REVIEW_CONFIDENCE = cropped from 3 markers
+ * (exact on flatbed scans, approximate on angled phone photos) → worth showing for review.
+ * Below AUTO_CROP_MIN_CONFIDENCE pages are returned as 'no-code' (payload kept in detection).
+ */
+export const REVIEW_CONFIDENCE = 0.8;
+export { AUTO_CROP_MIN_CONFIDENCE } from './core';
+
 // Extra exports (additive): useful to the UI for previews and to tests.
 export { scanPxPerMm, MAX_PX_PER_MM } from './warp';
 export { markerMm } from './detect';

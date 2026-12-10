@@ -13,7 +13,6 @@ import { CODE_OFFSET_MM, readSheetCode } from './qr';
 /** Working resolution for marker search (longest edge, px). */
 const WORK_MAX = 2000;
 const MODULE_MM = LAYOUT_V1.markerMm / 7;
-const DEBUG_REFIT = typeof process !== 'undefined' && !!process.env?.DEBUG_REFIT;
 /** Marker centre inset from the paper edge, mm (13 for LAYOUT_V1). */
 const MARKER_INSET = LAYOUT_V1.marginMm + LAYOUT_V1.markerMm / 2;
 
@@ -269,7 +268,7 @@ export function detectSheetImpl(image: RgbaImage, debug?: DetectDebug): SheetDet
     debug.triplesTried = 0;
     debug.timings = T;
   }
-  if (!triples.length) return null;
+  if (!cands.length) return null;
   const finderCores = new Set(cands.map((c) => c.coreId));
   const grid = new BlobGrid(comps.blobs, 64);
 
@@ -280,22 +279,98 @@ export function detectSheetImpl(image: RgbaImage, debug?: DetectDebug): SheetDet
   const better = (a: Attempt, b: Attempt) =>
     rank(a) !== rank(b) ? rank(a) > rank(b) : a.hasPayload ? a.scaleErr < b.scaleErr : a.detection.confidence > b.detection.confidence;
   const codeCache = new Map<number, CachedCode | null>();
+  // Unreadable codes must not stall the page: the first two BL hypotheses get the full decode
+  // ladder, later ones a quick one, and all code reading stops after CODE_BUDGET_MS.
+  const budget: CodeBudget = { deadline: performance.now() + CODE_BUDGET_MS, fullReads: 2 };
+  // A sheet has one code, next to the real BL. Once it is decoded, only triples sharing that BL
+  // are worth evaluating (their code read is cached); others would just burn failed reads.
+  let decodedBl: number | null = null;
   for (let ti = 0; ti < triples.length; ti++) {
     const t = triples[ti];
+    if (decodedBl !== null && t.bl.coreId !== decodedBl) continue;
     if (debug) debug.triplesTried = ti + 1;
-    const attempt = evaluateTriple(t, k, gray, comps, grid, bin, finderCores, codeCache);
+    const attempt = evaluateTriple(t, k, gray, comps, grid, bin, finderCores, codeCache, budget);
     if (!best || better(attempt, best)) best = attempt;
     if (debug) (debug.attempts ??= []).push({ score: t.score, tl: [t.tl.x, t.tl.y], tr: [t.tr.x, t.tr.y], bl: [t.bl.x, t.bl.y], br: attempt.detection.corners.br, payload: attempt.hasPayload, consistent: attempt.consistent, scaleErr: attempt.scaleErr });
+    if (attempt.hasPayload) decodedBl = t.bl.coreId;
     if (attempt.hasPayload && attempt.scaleErr < 0.06) break;
   }
   lap('triples+code');
+  // No decodable triple (e.g. a marker painted over, so no right-angle triple exists): try each
+  // finder as BL on its own, using its square's orientation to locate the code.
+  if (!best?.hasPayload) {
+    const single = singleFinderAttempt(cands, comps, k, gray, codeCache, budget);
+    if (single) best = single;
+    lap('single-finder');
+  }
   if (best?.hasPayload && (!best.consistent || !best.haveBr)) {
     const refit = refitWithPayload(best, cands, k, gray, comps, grid, bin, finderCores);
     if (debug) (debug.attempts ??= []).push({ refit: refit ? refit.detection.confidence : null });
-    if (refit) best = refit;
+    if (refit && (refit.consistent || !best.consistent)) best = refit;
     lap('refit');
   }
   return best ? best.detection : null;
+}
+
+/**
+ * Orientation (radians, mod π/2) of a square-ish blob about (cx, cy) from its 4th-order angular
+ * moment: Σ (dx + i·dy)^4 has phase 4φ + π for a square at angle φ (corners dominate).
+ */
+function squareOrientation(comps: Components, id: number, cx: number, cy: number): number {
+  const b = comps.blobs[id];
+  let sr = 0;
+  let si = 0;
+  for (let y = b.minY; y <= b.maxY; y++)
+    for (let x = b.minX; x <= b.maxX; x++) {
+      if (comps.labels[y * comps.width + x] !== id) continue;
+      const dx = x + 0.5 - cx;
+      const dy = y + 0.5 - cy;
+      const re2 = dx * dx - dy * dy;
+      const im2 = 2 * dx * dy;
+      sr += re2 * re2 - im2 * im2;
+      si += 2 * re2 * im2;
+    }
+  return (Math.atan2(si, sr) - Math.PI) / 4;
+}
+
+function singleFinderAttempt(cands: FinderCandidate[], comps: Components, k: number, gray: GrayImage, codeCache: Map<number, CachedCode | null>, budget: CodeBudget): Attempt | null {
+  const maxModule = Math.max(...cands.map((c) => c.module));
+  const pool = cands.filter((c) => c.module > 0.6 * maxModule).sort((a, b) => b.score - a.score).slice(0, 8);
+  for (const c of pool) {
+    if (codeCache.get(c.coreId)) continue; // already decoded as a BL in a triple (and rejected)
+    const phi = squareOrientation(comps, c.ringId, c.x, c.y);
+    const bl = refineCentroid(gray, c.x * k, c.y * k, 2.0 * c.module * k, 1.0 * c.module * k);
+    const pxPerMm = (c.module * k) / MODULE_MM;
+    for (let q = 0; q < 4; q++) {
+      const a = phi + (q * Math.PI) / 2;
+      const ex = { x: Math.cos(a) * pxPerMm, y: Math.sin(a) * pxPerMm };
+      const ey = { x: -Math.sin(a) * pxPerMm, y: Math.cos(a) * pxPerMm };
+      const map = (x: number, y: number): Point => ({ x: bl.x + x * ex.x + y * ey.x, y: bl.y + x * ex.y + y * ey.y });
+      const r = readSheetCode(gray, map, { x: 0, y: 0 }, { level: 'quick', deadline: budget.deadline });
+      if (!r) continue;
+      const center = map(r.centerMm.x, r.centerMm.y);
+      const corners: Record<MarkerCorner, Point> = { tl: map(0, -100), tr: map(100, -100), bl, br: map(100, 0) };
+      const triple: Triple = { tl: c, tr: c, bl: c, score: 0, area: 0 };
+      return {
+        triple,
+        haveBr: false,
+        codeCenter: center,
+        hasPayload: true,
+        consistent: false,
+        scaleErr: Infinity,
+        detection: { corners, homography: solveHomography([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 0, y: -100 }], [bl, map(100, 0), map(0, -100)]), payload: r.payload, confidence: 0.3 },
+      };
+    }
+  }
+  return null;
+}
+
+/** Max wall time spent reading the sheet code on one page (only matters when it is unreadable). */
+const CODE_BUDGET_MS = 1500;
+
+interface CodeBudget {
+  deadline: number;
+  fullReads: number;
 }
 
 interface CachedCode {
@@ -326,7 +401,12 @@ function refitWithPayload(
   const mm = markerMm(W, H);
   const codeMm = { x: MARKER_INSET + CODE_OFFSET_MM.dx + CODE_OFFSET_MM.size / 2, y: H - MARKER_INSET + CODE_OFFSET_MM.dy + CODE_OFFSET_MM.size / 2 };
   const blModule = att.triple.bl.module; // working px
+  // A spacing-consistent triple is trusted as is (only BR is searched); otherwise start from BL.
   const found = new Map<MarkerCorner, Point>([['bl', att.detection.corners.bl]]);
+  if (att.consistent) {
+    found.set('tl', att.detection.corners.tl);
+    found.set('tr', att.detection.corners.tr);
+  }
   const anchors = (): { src: Point[]; dst: Point[] } => {
     const keys = [...found.keys()];
     const src = keys.map((c) => mm[c]);
@@ -347,7 +427,6 @@ function refitWithPayload(
   const findFinder = (c: MarkerCorner, frac: number) => {
     const p = predict(c);
     if (!p) return;
-    if (DEBUG_REFIT) console.log('refit predict', c, p);
     const R = Math.max(10 * blModule * k, frac * dist(p, blImg));
     let bestC: FinderCandidate | null = null;
     let bestD = Infinity;
@@ -366,7 +445,6 @@ function refitWithPayload(
   const findBr = (frac: number) => {
     const p = predict('br');
     if (!p) return;
-    if (DEBUG_REFIT) console.log('refit predict br', p);
     const R = Math.max(10 * blModule, (frac * dist(p, blImg)) / k);
     const solid = findSolidNear(comps, grid, bin, finderCores, { x: p.x / k, y: p.y / k }, R, blModule);
     if (solid) {
@@ -375,9 +453,9 @@ function refitWithPayload(
     }
   };
   // Pass 1: loose radii from the short-baseline similarity; pass 2: tighter, from 3 markers.
-  findFinder('tl', 0.15);
-  findFinder('tr', 0.15);
-  if (found.size < 3) findBr(0.15);
+  if (!found.has('tl')) findFinder('tl', 0.15);
+  if (!found.has('tr')) findFinder('tr', 0.15);
+  if (found.size < 3 || att.consistent) findBr(0.15);
   if (found.size >= 3) {
     if (!found.has('tl')) findFinder('tl', 0.06);
     if (!found.has('tr')) findFinder('tr', 0.06);
@@ -390,13 +468,18 @@ function refitWithPayload(
     [...found.keys()].map((c) => mm[c]),
     [...found.keys()].map((c) => found.get(c)!),
   );
-  return {
-    ...att,
-    haveBr,
-    consistent: true,
-    scaleErr: 0,
-    detection: { corners, homography, payload, confidence: found.size === 4 ? 0.85 : 0.65 },
-  };
+  // Re-check: every found pair's spacing (in finder-size units) must match the printed geometry.
+  const pxPerMm = (blModule * k) / MODULE_MM;
+  const keys = [...found.keys()];
+  let scaleErr = 0;
+  for (let i = 0; i < keys.length; i++)
+    for (let j = i + 1; j < keys.length; j++) {
+      const meas = dist(found.get(keys[i])!, found.get(keys[j])!) / pxPerMm;
+      scaleErr = Math.max(scaleErr, Math.abs(Math.log(meas / dist(mm[keys[i]], mm[keys[j]]))));
+    }
+  const consistent = scaleErr < 0.18;
+  const confidence = (found.size === 4 ? 0.85 : 0.65) * (consistent ? 1 : 0.3);
+  return { ...att, haveBr, consistent, scaleErr, detection: { corners, homography, payload, confidence } };
 }
 
 /** Similarity (rotation + uniform scale + translation) through two point pairs, applied to p. */
@@ -423,6 +506,7 @@ function evaluateTriple(
   bin: Uint8Array,
   finderCores: Set<number>,
   codeCache: Map<number, CachedCode | null>,
+  budget: CodeBudget,
 ): Attempt {
   const module = ((t.tl.module + t.tr.module + t.bl.module) / 3) * k;
   const refineF = (c: FinderCandidate) => refineCentroid(gray, c.x * k, c.y * k, 2.0 * c.module * k, 1.0 * c.module * k);
@@ -448,13 +532,16 @@ function evaluateTriple(
   // The code sits next to BL, so its read depends (almost) only on which candidate is BL.
   let code = codeCache.get(t.bl.coreId);
   if (code === undefined) {
-    const r = readSheetCode(gray, (x, y) => applyH(hp, x, y), markerMm(wProv, hProv).bl);
+    const level = budget.fullReads-- > 0 ? 'full' : 'quick';
+    const r = readSheetCode(gray, (x, y) => applyH(hp, x, y), markerMm(wProv, hProv).bl, { level, deadline: budget.deadline });
     code = r ? { payload: r.payload, center: applyH(hp, r.centerMm.x, r.centerMm.y) } : null;
     codeCache.set(t.bl.coreId, code);
   }
 
-  const finderScore = (t.tl.score + t.tr.score + t.bl.score) / 3;
-  let confidence = Math.max(0, Math.min(1, 0.5 + 0.5 * t.score)) * (0.6 + 0.4 * finderScore) * (haveBr ? 1 : 0.8);
+  // Confidence bands (see REVIEW_CONFIDENCE / AUTO_CROP_MIN_CONFIDENCE in index.ts):
+  //   4 consistent markers 0.8–1 · 3 markers (BR predicted) 0.6–0.75 · inconsistent < 0.3.
+  const quality = Math.max(0, Math.min(1, (t.tl.score + t.tr.score + t.bl.score) / 3));
+  let confidence = haveBr ? 0.8 + 0.2 * quality : 0.6 + 0.15 * quality;
   if (!code) {
     return {
       triple: t,
@@ -463,7 +550,7 @@ function evaluateTriple(
       hasPayload: false,
       consistent: false,
       scaleErr: Infinity,
-      detection: { corners, homography: hp, payload: null, confidence: confidence * 0.6 },
+      detection: { corners, homography: hp, payload: null, confidence: confidence * 0.5 },
     };
   }
   const payload: SheetCodePayload = code.payload;

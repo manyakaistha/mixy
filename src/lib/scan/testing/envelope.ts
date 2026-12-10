@@ -39,6 +39,7 @@ export interface VariantResult {
   maxOffNcc: number;
   minMargin: number;
   detectMs: number;
+  confidence: number;
 }
 
 /** Thresholds, justified in scan.test.ts. */
@@ -138,7 +139,7 @@ export function runVariant(spec: VariantSpec): VariantResult {
   const t0 = performance.now();
   const det = detectSheetImpl(scan.image);
   const detectMs = performance.now() - t0;
-  const res: VariantResult = { spec, ok: false, failures, payloadOk: false, markerErrMm: Infinity, cellErrMm: Infinity, minDiagNcc: -1, maxOffNcc: 1, minMargin: -1, detectMs };
+  const res: VariantResult = { spec, ok: false, failures, payloadOk: false, markerErrMm: Infinity, cellErrMm: Infinity, minDiagNcc: -1, maxOffNcc: 1, minMargin: -1, detectMs, confidence: det?.confidence ?? 0 };
   if (!det) {
     failures.push('no sheet detected');
     return res;
@@ -157,6 +158,7 @@ export function runVariant(spec: VariantSpec): VariantResult {
   }
   res.markerErrMm = mErr;
   if (!(mErr <= MARKER_TOL_MM)) failures.push(`marker error ${mErr.toFixed(2)} mm`);
+  if (det.confidence < 0.8) failures.push(`confidence ${det.confidence.toFixed(2)} < 0.8 (expected all 4 markers)`);
   if (!det.payload) return res;
   const detection = det as SheetDetection & { payload: SheetCodePayload };
 
@@ -232,6 +234,7 @@ export function summarize(results: VariantResult[]): string {
     `  min NCC (correct slot) ${fmt(Math.min(...results.map((r) => r.minDiagNcc)))}`,
     `  max NCC (other slot)   ${fmt(Math.max(...results.map((r) => r.maxOffNcc)))}`,
     `  min NCC margin         ${fmt(Math.min(...results.map((r) => r.minMargin)))}`,
+    `  confidence min ${fmt(Math.min(...results.map((r) => r.confidence)))} (all 4 markers expected ≥ 0.8)`,
     `  detectSheet ms mean: 150dpi ${fmt(mean(results.filter((r) => r.spec.dpi === 150).map((r) => r.detectMs)))}, 300dpi ${fmt(mean(results.filter((r) => r.spec.dpi === 300).map((r) => r.detectMs)))}`,
     ...results.filter((r) => !r.ok).map((r) => `  FAIL seed ${r.spec.seed}: ${r.failures.join('; ')}`),
   ].join('\n');

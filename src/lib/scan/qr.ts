@@ -119,21 +119,36 @@ function localBinarize(g: Uint8Array, w: number, h: number, r: number): Uint8Arr
 
 const PAD = 8;
 
-function tryDecode(g: Uint8Array, w: number, h: number, pxPerMm: number): { payload: SheetCodePayload; text: string; center: Point } | null {
-  const variants: (() => Uint8Array)[] = [];
-  variants.push(() => g);
-  variants.push(() => {
-    const t = otsu(g);
-    return g.map((v) => (v > t ? 255 : 0));
-  });
-  // A code module is ≥ ~0.48 mm; sharpen at about that scale, then binarise locally.
-  const r = Math.max(1, Math.round(0.3 * pxPerMm));
-  for (const amount of [1.5, 3, 6]) {
-    variants.push(() => unsharp(g, w, h, r, amount));
-    variants.push(() => localBinarize(unsharp(g, w, h, r, amount), w, h, Math.round(1.5 * pxPerMm)));
-  }
+type Variant = (g: Uint8Array, w: number, h: number, pxPerMm: number) => Uint8Array;
+
+const raw: Variant = (g) => g;
+const otsuBin: Variant = (g) => {
+  const t = otsu(g);
+  return g.map((v) => (v > t ? 255 : 0));
+};
+// A code module is ≥ ~0.48 mm; sharpen at about that scale, then (optionally) binarise locally.
+const sharp =
+  (amount: number, local: boolean): Variant =>
+  (g, w, h, s) => {
+    const u = unsharp(g, w, h, Math.max(1, Math.round(0.3 * s)), amount);
+    return local ? localBinarize(u, w, h, Math.round(1.5 * s)) : u;
+  };
+
+/** Cheapest/most likely first. 'quick' is used for long-shot hypotheses. */
+const VARIANTS_QUICK: Variant[] = [raw, otsuBin, sharp(1.5, true), sharp(3, true)];
+const VARIANTS_FULL: Variant[] = [raw, otsuBin, sharp(1.5, false), sharp(1.5, true), sharp(3, false), sharp(3, true), sharp(6, false), sharp(6, true)];
+
+function tryDecode(
+  g: Uint8Array,
+  w: number,
+  h: number,
+  pxPerMm: number,
+  variants: Variant[],
+  deadline: number,
+): { payload: SheetCodePayload; text: string; center: Point } | null {
   for (const make of variants) {
-    const v = make();
+    if (performance.now() > deadline) return null;
+    const v = make(g, w, h, pxPerMm);
     const rgba = toRgba(v, PAD, w, h);
     const res = jsQR(rgba.data, rgba.w, rgba.h, { inversionAttempts: 'dontInvert' });
     if (res?.data) {
@@ -149,18 +164,28 @@ function tryDecode(g: Uint8Array, w: number, h: number, pxPerMm: number): { payl
   return null;
 }
 
+export interface ReadOptions {
+  /** 'full' tries 2 margins × 4 scales × 8 preprocessings; 'quick' 1 × 1 × 4. */
+  level?: 'full' | 'quick';
+  /** performance.now() timestamp after which no more decode attempts are made. */
+  deadline?: number;
+}
+
 /**
  * Read the sheet code given a mapping from (provisional) sheet mm to image px and the BL
  * marker centre in the same mm frame. The mapping only needs to be locally right near BL.
  */
-export function readSheetCode(gray: GrayImage, mmToPx: (x: number, y: number) => Point, bl: Point): CodeReadResult | null {
+export function readSheetCode(gray: GrayImage, mmToPx: (x: number, y: number) => Point, bl: Point, opts: ReadOptions = {}): CodeReadResult | null {
   const { dx, dy, size } = CODE_OFFSET_MM;
-  for (const margin of [2.5, 1.5]) {
+  const quick = opts.level === 'quick';
+  const deadline = opts.deadline ?? Infinity;
+  for (const margin of quick ? [2.5] : [2.5, 1.5]) {
     const x0 = bl.x + dx - margin;
     const y0 = bl.y + dy - margin;
-    for (const s of [8, 6, 10, 12]) {
+    for (const s of quick ? [8] : [8, 6, 10, 12]) {
+      if (performance.now() > deadline) return null;
       const p = renderPatch(gray, mmToPx, x0, y0, size + 2 * margin, s);
-      const r = tryDecode(p.g, p.w, p.h, s);
+      const r = tryDecode(p.g, p.w, p.h, s, quick ? VARIANTS_QUICK : VARIANTS_FULL, deadline);
       if (r) return { payload: r.payload, text: r.text, centerMm: { x: x0 + r.center.x / s, y: y0 + r.center.y / s } };
     }
   }

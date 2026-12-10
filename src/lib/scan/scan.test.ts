@@ -19,12 +19,13 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SHEET } from '../../core/defaults';
 import { planSheets } from '../../core/layout';
-import type { SheetCodePayload, SheetDetection } from '../../core/types';
+import type { MarkerCorner, RgbaImage, SheetCodePayload, SheetDetection } from '../../core/types';
 import { detectionFromCornersImpl, detectSheetImpl } from './detect';
 import { applyH, invertH, scaleH, solveHomography } from './homography';
 import { ncc, trueHomography } from './testing/envelope';
-import { blankImage, damageScan, mulberry32, renderSheet } from './testing/render';
+import { blankImage, cellArt, damageScan, mulberry32, renderSheet } from './testing/render';
 import { warpCellsImpl } from './warp';
+import { AUTO_CROP_MIN_CONFIDENCE } from './core';
 
 
 describe('homography', () => {
@@ -115,10 +116,11 @@ describe('roundtrip-like damage (fixed bed, clipping)', () => {
     { name: 'upside-down + skew', rotateDeg: 183, scale: 0.92, blurPx: 0.6 },
     { name: 'sideways, fit-to-page shrink (clipped)', rotateDeg: 88, scale: 0.85, blurPx: 1 },
   ];
-  for (const c of cases) {
-    it(c.name, () => {
+  for (const c of cases)
+   for (const q of [0, 2, 4]) {
+    it(`${c.name} (QR quiet zone ${q} modules)`, () => {
       const payload: SheetCodePayload = { projectId: 'E2ETST', sheetIndex: 5, firstFrameIndex: 40, geometry: plan.geometry };
-      const sheet = renderSheet({ payload, dpi: 200, salt: 11 });
+      const sheet = renderSheet({ payload, dpi: 200, salt: 11, quietModules: q });
       const bed = { width: Math.round(sheet.image.width * 1.15), height: Math.round(sheet.image.height * 1.15) };
       const scan = damageScan(
         sheet.image,
@@ -136,4 +138,109 @@ describe('roundtrip-like damage (fixed bed, clipping)', () => {
       }
     });
   }
+});
+
+/** Paint an opaque, irregular dark blot over a marker (an artist painting over it). */
+function blot(img: RgbaImage, pxPerMm: number, cx: number, cy: number, rMm: number) {
+  const r = rMm * pxPerMm;
+  for (let y = Math.floor(cy * pxPerMm - r * 1.3); y < cy * pxPerMm + r * 1.3; y++)
+    for (let x = Math.floor(cx * pxPerMm - r * 1.3); x < cx * pxPerMm + r * 1.3; x++) {
+      if (x < 0 || y < 0 || x >= img.width || y >= img.height) continue;
+      const a = Math.atan2(y - cy * pxPerMm, x - cx * pxPerMm);
+      if (Math.hypot(x - cx * pxPerMm, y - cy * pxPerMm) > r * (1 + 0.2 * Math.sin(5 * a))) continue;
+      const o = (y * img.width + x) * 4;
+      img.data[o] = 45;
+      img.data[o + 1] = 30;
+      img.data[o + 2] = 70;
+    }
+}
+
+/**
+ * One marker painted over. TL/TR/BR hidden → recovered from the other three + the decoded geometry
+ * (affine for the hidden one, so exact for flatbed scans; this is why perspective is 0 here).
+ * BL anchors the code, so BL hidden → no payload (never a wrong one).
+ */
+describe('occluded markers (flatbed, perspective 0)', () => {
+  const plan = planSheets(DEFAULT_SHEET, 48, 16 / 9);
+  const { pageWidthMm: W, pageHeightMm: H } = plan.geometry;
+  const pos: Record<MarkerCorner, [number, number]> = { tl: [13, 13], tr: [W - 13, 13], bl: [13, H - 13], br: [W - 13, H - 13] };
+  for (const hidden of ['tl', 'tr', 'br', 'bl'] as const)
+    for (const adversarial of [false, true]) {
+      it(`${hidden} hidden${adversarial ? ' + adversarial art' : ''}`, () => {
+        const payload: SheetCodePayload = { projectId: 'OCCL01', sheetIndex: 6, firstFrameIndex: 48, geometry: plan.geometry };
+        // salt 21: adversarial art whose strokes stay off the other three markers (some salts paint
+        // over a second marker, which is unrecoverable and reported with confidence < 0.4).
+        const sheet = renderSheet({ payload, dpi: 150, adversarial, salt: adversarial ? 21 : 5 });
+        blot(sheet.image, sheet.pxPerMm, pos[hidden][0], pos[hidden][1], 7);
+        const scan = damageScan(sheet.image, { rotationDeg: 93, scale: 1, perspective: 0, blurSigma: 0.6, noiseSigma: 3, brightness: 0, contrast: 1 }, mulberry32(4));
+        const det = detectSheetImpl(scan.image);
+        if (hidden === 'bl') {
+          expect(det?.payload ?? null).toBeNull();
+          return;
+        }
+        expect(det?.payload).toEqual(payload);
+        const Htrue = trueHomography(sheet.pxPerMm, scan.pageToImage);
+        for (const cell of plan.layout.cells)
+          for (const [x, y] of [
+            [cell.x, cell.y],
+            [cell.x + cell.width, cell.y + cell.height],
+          ]) {
+            const a = applyH(det!.homography, x, y);
+            const b = applyH(Htrue, x, y);
+            expect(Math.hypot(a.x - b.x, a.y - b.y) / sheet.pxPerMm).toBeLessThan(0.5);
+          }
+        expect(det!.confidence).toBeLessThan(0.8); // 3 of 4 markers → flagged for review
+      });
+    }
+});
+
+describe('warp content vs the artwork function', () => {
+  it('cell centre colours match cellArt(slot) directly (not via warpRect)', () => {
+    const plan = planSheets(DEFAULT_SHEET, 48, 16 / 9);
+    const payload: SheetCodePayload = { projectId: 'ARTFN1', sheetIndex: 0, firstFrameIndex: 0, geometry: plan.geometry };
+    const sheet = renderSheet({ payload, dpi: 200, salt: 9 });
+    const scan = damageScan(sheet.image, { rotationDeg: 181, scale: 1, perspective: 0.01, blurSigma: 0, noiseSigma: 0, brightness: 0, contrast: 1 }, mulberry32(2));
+    const det = detectSheetImpl(scan.image) as SheetDetection & { payload: SheetCodePayload };
+    const inset = 0.8;
+    const cells = warpCellsImpl(scan.image, det, { insetMm: inset, pxPerMm: 6 });
+    for (const c of cells) {
+      const spec = plan.layout.cells[c.slot];
+      const art = cellArt(c.slot, 9);
+      let bad = 0;
+      let n = 0;
+      // Sample block centres of the 6×5 grid (away from block edges) and the disc-free area.
+      for (let bj = 0; bj < 5; bj++)
+        for (let bi = 0; bi < 6; bi++) {
+          const u = (bi + 0.5) / 6;
+          const v = ((bj + 0.5) / 5) * 0.86;
+          const want = art(u, v);
+          const xMm = spec.x + u * spec.width - (spec.x + inset);
+          const yMm = spec.y + v * spec.height - (spec.y + inset);
+          const px = Math.floor(xMm * 6);
+          const py = Math.floor(yMm * 6);
+          const o = (py * c.image.width + px) * 4;
+          const got = [c.image.data[o], c.image.data[o + 1], c.image.data[o + 2]];
+          n++;
+          if (Math.hypot(got[0] - want[0], got[1] - want[1], got[2] - want[2]) > 25) bad++;
+        }
+      // A few block centres can sit under the slot's disc; everything else must match exactly.
+      expect(bad).toBeLessThanOrEqual(4);
+      expect(n).toBe(30);
+    }
+  });
+});
+
+describe('two markers painted over', () => {
+  it('never yields confident wrong crops', () => {
+    const plan = planSheets(DEFAULT_SHEET, 48, 16 / 9);
+    const { pageWidthMm: W } = plan.geometry;
+    const payload: SheetCodePayload = { projectId: 'OCCL02', sheetIndex: 1, firstFrameIndex: 8, geometry: plan.geometry };
+    const sheet = renderSheet({ payload, dpi: 150, adversarial: true, salt: 1003 });
+    blot(sheet.image, sheet.pxPerMm, 13, 13, 7);
+    blot(sheet.image, sheet.pxPerMm, W - 13, 13, 7);
+    const scan = damageScan(sheet.image, { rotationDeg: 93, scale: 1, perspective: 0, blurSigma: 0.6, noiseSigma: 3, brightness: 0, contrast: 1 }, mulberry32(4));
+    const det = detectSheetImpl(scan.image);
+    // Either nothing, no payload, or a payload flagged below the auto-crop threshold.
+    if (det?.payload) expect(det.confidence).toBeLessThan(AUTO_CROP_MIN_CONFIDENCE);
+  });
 });

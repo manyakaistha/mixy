@@ -38,10 +38,21 @@ async function cropAll(image: RgbaImage, detection: SheetDetection & { payload: 
   return out;
 }
 
+/**
+ * Below this confidence a decoded sheet is NOT cropped automatically: the code was read but the
+ * marker positions disagree with the printed geometry (e.g. two markers painted over), so crops
+ * would be wrong. Such pages come back as 'no-code' with the decoded payload kept in
+ * `detection.payload`, so the UI can prefill the sheet and ask for the corners.
+ */
+export const AUTO_CROP_MIN_CONFIDENCE = 0.4;
+
 export async function processPageCore(image: RgbaImage, fallbackGeometry?: SheetGeometry): Promise<CoreResult> {
   const t0 = performance.now();
   const det = detectSheetImpl(image);
   if (!det) return { status: { kind: 'no-sheet' }, crops: [], ms: performance.now() - t0 };
+  if (det.payload && det.confidence < AUTO_CROP_MIN_CONFIDENCE) {
+    return { status: { kind: 'no-code', detection: det }, crops: [], ms: performance.now() - t0 };
+  }
   if (!det.payload) {
     const detection: SheetDetection = fallbackGeometry
       ? { ...det, homography: homographyFromCorners(det.corners, fallbackGeometry.pageWidthMm, fallbackGeometry.pageHeightMm, true) }
