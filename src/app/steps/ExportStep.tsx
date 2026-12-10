@@ -18,8 +18,8 @@ export function ExportStep() {
   const update = useProject((s) => s.update);
   const setStep = useProject((s) => s.setStep);
   const [caps, setCaps] = useState<Capabilities | null>(null);
-  const videoTask = useTask();
-  const framesTask = useTask();
+  const videoTask = useTask(`export:video:${project.id}`);
+  const framesTask = useTask(`export:frames:${project.id}`);
 
   useEffect(() => {
     exporter

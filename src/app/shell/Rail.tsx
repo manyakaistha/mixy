@@ -13,6 +13,7 @@ import {
 import { ConfirmDialog, IconButton, cx } from '../../ui';
 import { useTheme } from './theme';
 import { isMock } from '../services';
+import { useRunningTasks } from '../useTask';
 
 export function Logo() {
   return (
@@ -72,7 +73,18 @@ export function StepRail() {
 
 function StepMeta({ id }: { id: StepId }) {
   const p = useProject((s) => s.project);
+  const running = useRunningTasks();
   if (!p) return null;
+  // A keyed task (export, PDF) keeps working while the user is on another step: say so on its step.
+  const prefix = id === 'export' ? 'export:' : id === 'sheets' ? 'sheets:' : null;
+  if (prefix && running.some((k) => k.startsWith(prefix))) {
+    return (
+      <span className="steps__meta steps__meta--busy mono" title="Working in the background">
+        <span className="steps__spinner" aria-hidden />
+        <span className="sr-only">working</span>
+      </span>
+    );
+  }
   let text = '';
   if (id === 'footage' && p.videoInfo) text = `${p.videoInfo.durationSec.toFixed(1)}s`;
   if (id === 'frames' && p.sourceFrames.length) text = String(p.sourceFrames.length);

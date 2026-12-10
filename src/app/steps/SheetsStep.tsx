@@ -33,7 +33,7 @@ export function SheetsStep() {
   const blobs = useProject((s) => s.blobs);
   const update = useProject((s) => s.update);
   const setStep = useProject((s) => s.setStep);
-  const task = useTask();
+  const task = useTask(`sheets:pdf:${project.id}`);
   const [page, setPage] = useState(0);
   const [zoom, setZoom] = useState(0);
 

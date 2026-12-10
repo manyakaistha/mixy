@@ -32,23 +32,14 @@ export function frameColour(i: number): [number, number, number] {
   return [Math.round((r + 0.1) * 255), Math.round((g + 0.1) * 255), Math.round((b + 0.1) * 255)];
 }
 
-async function run(damage: ScanDamage) {
-  const log: string[] = [];
-  const t0 = performance.now();
-  const lap = (m: string) => log.push(`${(performance.now() - t0).toFixed(0)}ms ${m}`);
-
-  // 1. Video → frames (default 12 fps)
-  const video = await (await fetch('/e2e/fixtures/sample-16x9.mp4')).blob();
-  const info = await probeVideo(video);
-  const frames = await extractFrames(video, DEFAULT_EXTRACTION);
-  lap(`extracted ${frames.length} frames`);
-
-  // 2. Frames → PDF (default A4 2×4)
-  const plan = planSheets(DEFAULT_SHEET, frames.length, info.aspect);
-  const pdfBytes = await generateSheetsPdf({ frames, plan, settings: DEFAULT_SHEET, projectId: 'E2ETST', projectName: 'Round trip' });
-  lap(`pdf ${plan.sheetCount} sheets, ${pdfBytes.length} bytes`);
-
-  // 3. Rasterise each page at 200 dpi, "draw" on it, damage it, and save as a JPEG scan.
+/**
+ * Simulate print → draw → scan: rasterise every PDF page at 200 dpi, stamp a disc coloured by
+ * frame index into each used cell, then rotate/scale/blur onto a scanner bed and save as JPEG.
+ * Pages come back in reverse order to prove scan order doesn't matter.
+ */
+export async function pdfToScans(pdfBytes: Uint8Array, damage: ScanDamage, frameCount: number, aspect: number): Promise<File[]> {
+  const plan = planSheets(DEFAULT_SHEET, frameCount, aspect);
+  const frames = { length: frameCount };
   const dpi = 200;
   const doc = await pdfjs.getDocument({ data: pdfBytes.slice() }).promise;
   const scans: File[] = [];
@@ -97,6 +88,27 @@ async function run(damage: ScanDamage) {
     const jpeg = await new Promise<Blob>((res) => bed.toBlob((b) => res(b!), 'image/jpeg', damage.jpegQuality));
     scans.push(new File([jpeg], `scan-${pageNo}.jpg`, { type: 'image/jpeg' }));
   }
+  return scans;
+}
+
+async function run(damage: ScanDamage) {
+  const log: string[] = [];
+  const t0 = performance.now();
+  const lap = (m: string) => log.push(`${(performance.now() - t0).toFixed(0)}ms ${m}`);
+
+  // 1. Video → frames (default 12 fps)
+  const video = await (await fetch('/e2e/fixtures/sample-16x9.mp4')).blob();
+  const info = await probeVideo(video);
+  const frames = await extractFrames(video, DEFAULT_EXTRACTION);
+  lap(`extracted ${frames.length} frames`);
+
+  // 2. Frames → PDF (default A4 2×4)
+  const plan = planSheets(DEFAULT_SHEET, frames.length, info.aspect);
+  const pdfBytes = await generateSheetsPdf({ frames, plan, settings: DEFAULT_SHEET, projectId: 'E2ETST', projectName: 'Round trip' });
+  lap(`pdf ${plan.sheetCount} sheets, ${pdfBytes.length} bytes`);
+
+  // 3. Rasterise each page at 200 dpi, "draw" on it, damage it, and save as a JPEG scan.
+  const scans = await pdfToScans(pdfBytes, damage, frames.length, info.aspect);
   lap(`made ${scans.length} damaged scans`);
 
   // 4. Scans → frames
@@ -151,4 +163,17 @@ async function run(damage: ScanDamage) {
 }
 
 (window as unknown as { mixyRoundTrip: typeof run }).mixyRoundTrip = run;
+/** For the app-level spec: PDF (base64) → damaged JPEG scans (base64). */
+(window as unknown as Record<string, unknown>).mixyScanify = async (pdfB64: string, damage: ScanDamage, frameCount: number, aspect: number) => {
+  const bytes = Uint8Array.from(atob(pdfB64), (c) => c.charCodeAt(0));
+  const files = await pdfToScans(bytes, damage, frameCount, aspect);
+  return Promise.all(
+    files.map(async (f) => {
+      const buf = new Uint8Array(await f.arrayBuffer());
+      let bin = '';
+      for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+      return { name: f.name, b64: btoa(bin) };
+    }),
+  );
+};
 document.body.dataset.ready = '1';
