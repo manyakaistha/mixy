@@ -12,7 +12,7 @@
 6. **Timeline**: the default is 24 fps with each drawing held for 2 frames. Change holds, reorder, skip drawings, loop or ping-pong, and preview with onion skin.
 7. **Export**: an MP4 (or WebM), a folder or `.zip` of PNG/JPEG/WebP frames with a `timeline.json`, or both. You can overlay the drawings on the original footage.
 
-Nothing leaves your machine: there's no server, no uploads and no network requests. Projects are saved in the browser (IndexedDB), so you can come back days later with your scans. The sheet codes alone are enough to recover your drawings, even in a fresh browser.
+Nothing leaves your machine: there's no server, no uploads and no network requests (the end-to-end tests fail on any off-origin request). Projects are saved in the browser (IndexedDB), so you can come back days later with your scans. The sheet codes alone are enough to recover your drawings, even in a fresh browser.
 
 ```bash
 npm install
@@ -21,9 +21,16 @@ npm run build      # static site in dist/ — host anywhere (MP4 export needs ht
 npm test           # unit tests
 npm run e2e        # Chromium end-to-end tests (needs: npx playwright install chromium)
 npm run e2e:prod   # end-to-end tests against the production build
+MIXY_ALL_BROWSERS=1 npx playwright test e2e/app.spec.ts   # real-app loop on Chromium, Firefox and WebKit
 ```
 
-## Measured (headless Chromium, Apple Silicon)
+**Browsers:** the full loop (`e2e/app.spec.ts`, 3 tests) passes in Playwright's Chromium, Firefox and WebKit builds. "Save to folder…" needs Chromium's folder picker; Firefox and Safari get a `.zip` instead. MP4 export needs a secure context (https or localhost) and falls back to WebM otherwise. HEIC and TIFF scans aren't readable in Chrome: they're reported and skipped, and the rest of the batch still imports.
+
+**Defaults (assumptions you can change in the UI):** 12 fps sampling for the "standard mixed-media setting"; A4, 8 frames per sheet; the source frame printed faded at 35% to draw over; frame labels on the sheet start at 0001; timeline at 24 fps with hold 2; 1080p export.
+
+## Measured
+
+Single runs in headless Chromium on an Apple M5 (arm64), with ffmpeg `testsrc` clips and scans *simulated* by rasterising the real PDF at 200 dpi, drawing on it, then rotating, scaling, blurring and JPEG-compressing it. No real printer or scanner has been used yet.
 
 | Run | Result |
 |---|---|
@@ -35,6 +42,7 @@ npm run e2e:prod   # end-to-end tests against the production build
 
 - **Guaranteed** (48 seeded variants, all pass): 150–300 dpi, any quarter rotation ±6°, scale 0.9–1.1, perspective up to 4%, blur σ ≤1.2 px at 150 dpi, noise, brightness/contrast shifts, and busy artwork in the cells.
 - **Probed beyond that** (8 variants each): 100 dpi 8/8, any rotation angle 8/8, 7% perspective 8/8, contrast 0.45 8/8, uneven light 8/8. 75 dpi, noise σ15, page at 60% of the photo and blur σ1.6 each pass 7/8. Perspective of 10% passes 5/8 and blur σ2 passes 3/8. Use the manual corner editor for those.
+- A 200 dpi scan gives about 730 px-wide crops for the default A4 2×4 cell, so the default 1080p export upscales the drawings. Scan at 300 dpi or more if you want 1080p to be sharp.
 - All of this is tested on **simulated** scans (rasterised PDF plus damage). Before a big print run, print one sheet, scribble on it, and scan or photograph it to check your printer and scanner.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DESIGN.md](docs/DESIGN.md) and [docs/screenshots/](docs/screenshots/).

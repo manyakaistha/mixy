@@ -17,11 +17,11 @@ ScannedFrame[] ──Timeline (holds, order)──▶ exportVideo (mp4/webm) · 
 
 We print the sheets ourselves, so every page carries:
 - **3 finder markers** (QR-style 7×7 modules, ratio 1:1:3:1:1) at TL, TR, and BL, plus a **solid square** at BR. Together they give the homography *and* the orientation, so upside-down or rotated scans just work.
-- A **sheet code** (QR, alphanumeric, 32 chars) holding project id, sheet index, first frame, and the full geometry (`src/core/sheetCode.ts`). A scan can be decoded without the original project, in any order.
+- A **sheet code** (QR, alphanumeric, 35 chars) holding project id, sheet index, first frame, and the full geometry (`src/core/sheetCode.ts`). A scan can be decoded without the original project, in any order.
 
 Cells are located relative to the markers, so printer "fit to page" scaling and scanner offsets don't matter. `src/core/layout.ts` is the single source of truth. The PDF writer draws exactly `layoutFromGeometry()` and the scan reader crops exactly the same rectangles.
 
-Sheet codes carry the project id, so a project that starts from scans alone (a fresh browser or cleared storage) **adopts** the id printed on the first sheet it reads (`ProjectRecord.sheetCodeId`), and every drawing is recovered.
+Sheet codes (format `MX2`, 35 characters) carry the project id and the print run's total frame count, so a project that starts from scans alone (a fresh browser or cleared storage) **adopts** the id printed on the first sheet it reads (`ProjectRecord.sheetCodeId`), and every drawing is recovered.
 
 ## Verification
 
