@@ -5,7 +5,17 @@
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="Mixy — turn video into printable frame sheets, draw on paper, scan back into animation. Runs entirely in your browser." />
     <title>Mixy — mixed-media studio</title>
+    <script>
+      // Resolve the theme before first paint so there is no flash and data-theme is always explicit.
+      (function () {
+        var t = null;
+        try { t = localStorage.getItem('mixy:theme'); } catch (e) {}
+        if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.dataset.theme = t;
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
