@@ -6,6 +6,7 @@ import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
 import './styles/tokens.css';
 import './styles/base.css';
+import './ui';
 import { App } from './app/App';
 
 createRoot(document.getElementById('root')!).render(
