@@ -201,7 +201,7 @@ async function run() {
   lap(`rendered page 1 ${canvas.width}×${canvas.height}`);
   const markers = checkMarkers(ctx, plan.layout.markers);
   const code = decodeQrRegion(ctx, plan.layout.code);
-  const expectedCode = encodeSheetCode({ projectId: PROJECT_ID, sheetIndex: 0, firstFrameIndex: 0, geometry: plan.geometry });
+  const expectedCode = encodeSheetCode({ projectId: PROJECT_ID, sheetIndex: 0, firstFrameIndex: 0, frameCount: frames.length, geometry: plan.geometry });
   // Same damage levels as e2e/roundtrip.spec.ts (minus rotation).
   const damagedQr = [];
   for (const d of [

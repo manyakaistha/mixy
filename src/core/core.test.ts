@@ -64,6 +64,16 @@ describe('sheet code', () => {
     expect(layoutFromGeometry(decoded!.geometry)).toEqual(plan.layout);
   });
 
+  it('carries the print-run frame count, and omits it when unknown', () => {
+    const geometry = planSheets(DEFAULT_SHEET, 20, R16x9).geometry;
+    const withCount = decodeSheetCode(encodeSheetCode({ projectId: 'ABCDEF', sheetIndex: 2, firstFrameIndex: 16, frameCount: 20, geometry }));
+    expect(withCount?.frameCount).toBe(20);
+    const without = decodeSheetCode(encodeSheetCode({ projectId: 'ABCDEF', sheetIndex: 2, firstFrameIndex: 16, geometry }));
+    expect(without && 'frameCount' in without).toBe(false);
+    // Still fits QR version 2-M (alphanumeric capacity 38).
+    expect(SHEET_CODE_LENGTH).toBeLessThanOrEqual(38);
+  });
+
   it('rejects corrupted codes', () => {
     const code = encodeSheetCode({
       projectId: 'ZZZZZZ',

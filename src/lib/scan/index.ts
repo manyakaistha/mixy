@@ -73,7 +73,8 @@ export interface PageResult {
  */
 export async function processScans(
   files: File[],
-  opts: TaskOptions & { fallbackGeometry?: SheetGeometry } = {},
+  /** `onSkip` reports files the browser couldn't open; the rest of the batch still runs. */
+  opts: TaskOptions & { fallbackGeometry?: SheetGeometry; onSkip?: (fileName: string, reason: string) => void } = {},
 ): Promise<PageResult[]> {
   return processScansImpl(files, opts);
 }

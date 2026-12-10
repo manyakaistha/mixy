@@ -6,7 +6,7 @@ import { COPY, STEP_COPY } from '../copy';
 import { errorMessage, exporter } from '../services';
 import { StepFrame } from '../shell/StepFrame';
 import { slugify, useTask } from '../useTask';
-import { sizeForPreset, toast, useProject, type VideoSizePreset } from '../../lib/store';
+import { exportShapeInfo, sizeForPreset, toast, useProject, type VideoSizePreset } from '../../lib/store';
 import { Button, Callout, Card, EmptyState, Field, NumberField, Progress, SegmentedControl, Slider, Stat, Toggle } from '../../ui';
 import { useBitmaps } from './TimelineStep';
 
@@ -62,7 +62,7 @@ export function ExportStep() {
   const setVe = (patch: Partial<VideoExportSettings>) => update((p) => ({ videoExport: { ...p.videoExport, ...patch } }));
   const setFe = (patch: Partial<FramesExportSettings>) => update((p) => ({ framesExport: { ...p.framesExport, ...patch } }));
   const setPreset = (preset: VideoSizePreset) =>
-    update((p) => ({ videoSizePreset: preset, videoExport: { ...p.videoExport, ...sizeForPreset(preset, p.videoInfo, p.videoExport) } }));
+    update((p) => ({ videoSizePreset: preset, videoExport: { ...p.videoExport, ...sizeForPreset(preset, exportShapeInfo(p), p.videoExport) } }));
 
   const input = (): ExportInput => ({ timeline, frames: blobs.scans, sourceFrames: blobs.source });
   const base = slugify(project.name);

@@ -35,11 +35,11 @@ export const SheetPreview = memo(function SheetPreview({
 
   const matrix = useMemo(() => {
     try {
-      return sheets.sheetCodeMatrix(encodeSheetCode({ projectId, sheetIndex, firstFrameIndex: first, geometry: layout.geometry }));
+      return sheets.sheetCodeMatrix(encodeSheetCode({ projectId, sheetIndex, firstFrameIndex: first, frameCount, geometry: layout.geometry }));
     } catch {
       return null;
     }
-  }, [projectId, sheetIndex, first, layout.geometry]);
+  }, [projectId, sheetIndex, first, frameCount, layout.geometry]);
 
   const opacity = settings.sourcePrint === 'full' ? 1 : settings.sourcePrint === 'faded' ? settings.fadedOpacity : 1;
   const fmt = (i: number) => String(i + 1).padStart(4, '0');

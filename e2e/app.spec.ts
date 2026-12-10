@@ -43,6 +43,32 @@ function guard(page: Page) {
   return { errors, offOrigin };
 }
 
+/**
+ * Playwright can't drive the native folder picker, so stand one in that returns a fresh folder in the
+ * origin-private file system. The app writes through the same FileSystemDirectoryHandle API.
+ */
+async function stubFolderPicker(context: BrowserContext) {
+  await context.addInitScript(() => {
+    let n = 0;
+    (window as any).showDirectoryPicker = async () =>
+      (await navigator.storage.getDirectory()).getDirectoryHandle(`picked-${++n}`, { create: true });
+  });
+}
+
+async function pickedFolders(page: Page): Promise<Record<string, string[]>> {
+  return page.evaluate(async () => {
+    const out: Record<string, string[]> = {};
+    const root = await navigator.storage.getDirectory();
+    for await (const [name, h] of (root as any).entries()) {
+      if (h.kind !== 'directory' || !name.startsWith('picked-')) continue;
+      out[name] = [];
+      for await (const [f] of h.entries()) out[name].push(f);
+      out[name].sort();
+    }
+    return out;
+  });
+}
+
 async function openApp(context: BrowserContext | Browser) {
   const page = await context.newPage();
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -118,9 +144,13 @@ async function scanAndExport(page: Page, scans: ScanFile[], sheets: number, draw
   return { mp4: video.bytes, probe: await probeMp4(page, video.bytes) };
 }
 
-test('16:9 at 12 fps: video → PDF → upside-down scans → MP4 + frames; scans also import in a fresh browser', async ({ browser }) => {
+test('16:9 at 12 fps: video → PDF → upside-down scans → MP4 + frames; scans also import in a fresh browser', async ({ browser, browserName }) => {
   test.setTimeout(240_000);
   const context = await browser.newContext();
+  // Safari has no folder picker (and ephemeral WebKit has no OPFS to fake one): there the app offers
+  // a .zip, and "Export both" downloads video + zip.
+  const folders = browserName !== 'webkit';
+  if (folders) await stubFolderPicker(context);
   const { page, errors, offOrigin } = await openApp(context);
 
   // 1 · Footage
@@ -152,6 +182,28 @@ test('16:9 at 12 fps: video → PDF → upside-down scans → MP4 + frames; scan
   const zip = await download(page, () => page.getByTestId('download-zip').first().click(), 60_000);
   expect(zip.bytes.subarray(0, 2).toString()).toBe('PK');
 
+  if (folders) {
+    // "Save to folder…": frames written straight into the chosen directory.
+    await page.getByRole('button', { name: /Save to folder/ }).click();
+    await expect.poll(async () => (await pickedFolders(page))['picked-1']?.length ?? 0, { timeout: 60_000 }).toBe(49);
+    const folder = (await pickedFolders(page))['picked-1'];
+    expect(folder[0]).toBe('frame_0001.png');
+    expect(folder).toContain('frame_0048.png');
+    expect(folder).toContain('timeline.json');
+
+    // "Export both": a video download AND a second folder of frames.
+    const both = page.waitForEvent('download', { timeout: 120_000 });
+    await page.getByRole('button', { name: 'Export both' }).click();
+    expect((await both).suggestedFilename()).toMatch(/\.mp4$/);
+    await expect.poll(async () => (await pickedFolders(page))['picked-2']?.length ?? 0, { timeout: 60_000 }).toBe(49);
+  } else {
+    await expect(page.getByRole('button', { name: /Save to folder/ })).toHaveCount(0);
+    const names: string[] = [];
+    page.on('download', (d) => names.push(d.suggestedFilename()));
+    await page.getByRole('button', { name: 'Export both' }).click();
+    await expect.poll(() => names.sort().join(','), { timeout: 120_000 }).toMatch(/frames\.zip.*\.mp4|\.mp4.*frames\.zip/);
+  }
+
   // An export keeps running when the user leaves the Export step.
   const bg = page.waitForEvent('download', { timeout: 120_000 });
   await page.getByTestId('render-video').click();
@@ -169,6 +221,7 @@ test('16:9 at 12 fps: video → PDF → upside-down scans → MP4 + frames; scan
   const again = await scanAndExport(f.page, scans, 6, 48, 96, 'fresh');
   console.log('fresh-profile export', again.probe);
   expect(again.probe.duration).toBeGreaterThan(3.5);
+  expect(again.probe).toMatchObject({ width: 1920, height: 1080 });
   expect(f.errors).toEqual([]);
   expect(f.offOrigin).toEqual([]);
   await fresh.close();
@@ -213,6 +266,63 @@ test('9:16 in frame-count mode: 20 frames, 4×2 grid, portrait export', async ({
   expect(probe.height).toBeGreaterThan(probe.width);
   expect(Math.abs(probe.duration - 40 / 24)).toBeLessThan(0.15);
 
+  expect(errors).toEqual([]);
+  expect(offOrigin).toEqual([]);
+  await context.close();
+
+  // Fresh profile, scans only: the last sheet has 4 crossed-out cells that must NOT become drawings
+  // (the sheet code carries the print-run size), and the export follows the drawings' portrait shape.
+  const fresh = await browser.newContext();
+  const f = await openApp(fresh);
+  // Plus a phone HEIC Chrome can't decode: it's reported, and the rest of the batch still imports.
+  const heic = { name: 'IMG_0420.heic', mimeType: 'image/heic', buffer: Buffer.from('not decodable here') };
+  const again = await scanAndExport(f.page, [...scans, heic], 3, 20, 40, 'fresh-9x16');
+  await expect(f.page.getByText(/Couldn’t open IMG_0420\.heic/)).toHaveCount(1);
+  console.log('fresh-profile 9:16 export', again.probe);
+  expect(again.probe).toMatchObject({ width: 1080, height: 1920 });
+  expect(f.errors).toEqual([]);
+  expect(f.offOrigin).toEqual([]);
+  await fresh.close();
+});
+
+test('Letter, custom 3×3 grid, 60 mm frames; reload between printing and scanning', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const context = await browser.newContext();
+  const { page, errors, offOrigin } = await openApp(context);
+
+  await page.getByTestId('video-input').first().setInputFiles(VIDEO_16x9);
+  await expect(page.getByText('Resolution')).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('button', { name: 'Choose frames' }).click();
+  await page.getByTestId('extract').click();
+  await expect(page.getByTestId('frame-grid').locator('.thumb img')).toHaveCount(48, { timeout: 60_000 });
+  await page.getByRole('button', { name: 'Lay out sheets' }).click();
+
+  await page.getByTestId('paper-select').selectOption('Letter');
+  await page.getByRole('switch', { name: 'Custom grid' }).click();
+  for (const [label, v] of [['Columns', '3'], ['Rows', '3']]) {
+    await page.getByLabel(label).fill(v);
+    await page.getByLabel(label).press('Enter');
+  }
+  await page.getByRole('radio', { name: 'Set width' }).click();
+  await page.getByRole('spinbutton', { name: 'Frame width' }).fill('60');
+  await page.getByRole('spinbutton', { name: 'Frame width' }).press('Enter');
+  await expect(page.getByTestId('stat-per-sheet')).toHaveText('9');
+  await expect(page.getByTestId('stat-sheets')).toHaveText('6'); // 48 / 9 → last sheet has 3 frames
+  const pdf = await download(page, () => page.getByTestId('download-pdf').click());
+
+  // Come back later: everything must come from IndexedDB.
+  await page.reload();
+  await expect(page.locator('.app')).toHaveAttribute('data-ready', '1', { timeout: 30_000 });
+
+  const scans = await scansFromPdf(context, pdf.bytes, { rotateDeg: 92, scale: 0.9, blurPx: 0.8, jpegQuality: 0.75 }, 48, 16 / 9, {
+    paper: { id: 'Letter', label: 'US Letter', widthMm: 215.9, heightMm: 279.4 },
+    orientation: 'portrait',
+    cols: 3,
+    rows: 3,
+    frameWidthMm: 60,
+  });
+  const { probe } = await scanAndExport(page, scans, 6, 48, 96, 'letter-3x3');
+  expect(Math.abs(probe.duration - 4)).toBeLessThan(0.15);
   expect(errors).toEqual([]);
   expect(offOrigin).toEqual([]);
   await context.close();

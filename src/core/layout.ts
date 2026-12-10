@@ -31,7 +31,7 @@ import type {
   SheetSettings,
 } from './types';
 
-/** Layout constants for sheet-code version "MX1". Changing any of these requires a new version. */
+/** Layout constants for sheet codes "MX1"/"MX2" (MX2 only adds a frame-count field). Changing any of these requires a new version. */
 export const LAYOUT_V1 = {
   /** Safe margin from the paper edge; most printers can't print the outer 3–6 mm. */
   marginMm: 8,
@@ -51,7 +51,7 @@ export const LAYOUT_V1 = {
   minCellMm: 8,
 } as const;
 
-export const SHEET_CODE_VERSION = 'MX1';
+export const SHEET_CODE_VERSION = 'MX2';
 
 /** Region available for cells on a page of the given size. */
 export function drawingAreaFor(pageWidthMm: number, pageHeightMm: number): Rect {

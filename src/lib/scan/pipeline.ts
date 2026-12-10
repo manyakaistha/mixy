@@ -7,7 +7,7 @@ import type { MarkerCorner, Point, ScannedFrame, SheetCodePayload, SheetGeometry
 import type { TaskOptions } from '../notImplemented';
 import { applyPayloadCore, processPageCore, type CoreResult } from './core';
 import type { PageResult, ScanPage } from './index';
-import { loadScanPagesImpl, throwIfAborted } from './load';
+import { loadScanPagesImpl, throwIfAborted, type SkipHandler } from './load';
 import type { WorkerRequest, WorkerResponse } from './scan.worker';
 
 type Job = { req: WorkerRequest; resolve: (r: CoreResult) => void; reject: (e: unknown) => void; page: ScanPage };
@@ -125,9 +125,13 @@ async function withAbort<T>(p: Promise<T>, signal: AbortSignal | undefined, onAb
   });
 }
 
-export async function processScansImpl(files: File[], opts: TaskOptions & { fallbackGeometry?: SheetGeometry } = {}): Promise<PageResult[]> {
+export async function processScansImpl(
+  files: File[],
+  opts: TaskOptions & { fallbackGeometry?: SheetGeometry; onSkip?: SkipHandler } = {},
+): Promise<PageResult[]> {
   const pages = await loadScanPagesImpl(files, {
     signal: opts.signal,
+    onSkip: opts.onSkip,
     onProgress: (p) => opts.onProgress?.({ phase: p.phase, done: 0, total: files.length }),
   });
   throwIfAborted(opts.signal);

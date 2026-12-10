@@ -13,7 +13,7 @@ import {
 } from '../../core/defaults';
 import { suggestGrid } from '../../core/layout';
 import { newProjectId } from '../../core/sheetCode';
-import type { ExtractionSettings, ScannedFrame, SheetSettings, SourceFrame, Timeline, VideoInfo } from '../../core/types';
+import type { ExtractionSettings, ScannedFrame, SheetSettings, SourceFrame, Timeline, VideoExportSettings, VideoInfo } from '../../core/types';
 import * as store from './db';
 import type { ProjectRecord, ProjectSummary, ScanPageRecord, StepId, VideoSizePreset } from './types';
 
@@ -105,6 +105,30 @@ const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
 export function fitSheetToAspect(sheet: SheetSettings, aspect: number, perSheet: number): SheetSettings {
   const g = suggestGrid(sheet.paper, aspect, perSheet, sheet.gutterMm);
   return { ...sheet, orientation: g.orientation, cols: g.cols, rows: g.rows };
+}
+
+/**
+ * A project started from scans alone has no VideoInfo, so size presets would fall back to 16:9.
+ * Use the drawings' own shape instead (a vertical print run exports a vertical video).
+ */
+function scanOnlyExportSize(p: ProjectRecord, scanned: { width: number; height: number }[]): VideoExportSettings {
+  if (p.videoInfo || !scanned.length || p.videoSizePreset === 'custom') return p.videoExport;
+  return { ...p.videoExport, ...sizeForPreset(p.videoSizePreset, exportShapeInfo(p, scanned), p.videoExport) };
+}
+
+/** What export size presets should match: the source video, else the scanned drawings' shape. */
+export function exportShapeInfo(p: ProjectRecord, scanned: { width: number; height: number }[] = p.scannedFrames): VideoInfo | null {
+  if (p.videoInfo) return p.videoInfo;
+  if (!scanned.length) return null;
+  const { width, height } = scanned[0];
+  // Crops are inset to drop the printed border, which skews their aspect slightly; the printed cell
+  // size in the sheet code is the true frame aspect.
+  const g = p.scanPages.find((pg) => pg.detection?.payload)?.detection?.payload?.geometry;
+  const raw = g ? g.cellWidthMm / g.cellHeightMm : width / height;
+  // Cell sizes are stored to 0.1 mm, so snap to a standard frame shape when within 1%.
+  const STANDARD = [16 / 9, 9 / 16, 4 / 3, 3 / 4, 1, 3 / 2, 2 / 3, 21 / 9, 4 / 5, 5 / 4];
+  const aspect = STANDARD.find((r) => Math.abs(raw / r - 1) < 0.01) ?? raw;
+  return { durationSec: 0, width, height: Math.round(width / aspect), aspect, nativeFps: null };
 }
 
 /** Output size for a preset, matching the source aspect. */
@@ -344,7 +368,12 @@ export const useProject = create<ProjectState>()((set, get) => {
           ...pg,
           frameIndices: pg.frameIndices.filter((i) => scannedFrames.some((m) => m.index === i && m.pageId === pg.id)),
         }));
-        return { scannedFrames, scanPages, timeline: mergeTimeline(cur, scannedFrames.map((m) => m.index)) };
+        return {
+          scannedFrames,
+          scanPages,
+          timeline: mergeTimeline(cur, scannedFrames.map((m) => m.index)),
+          videoExport: scanOnlyExportSize({ ...cur, scanPages }, scannedFrames),
+        };
       });
     },
 

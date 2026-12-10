@@ -3,16 +3,17 @@
  * decoded without the original project: which project, which sheet, which frames, and the
  * exact geometry needed to rebuild the layout.
  *
- * Format (fixed width, uppercase base36, 32 chars → fits QR version 2-M):
- *   MX1 PPPPPP SS FFF C R WWW HHH CCC DDD GG KK
- *   │   │      │  │   │ │ │   │   │   │   │  └ checksum
- *   │   │      │  │   │ │ │   │   │   │   └ gutter (0.1 mm)
- *   │   │      │  │   │ │ │   │   │   └ cell height (0.1 mm)
- *   │   │      │  │   │ │ │   │   └ cell width (0.1 mm)
- *   │   │      │  │   │ │ │   └ page height (0.1 mm)
- *   │   │      │  │   │ │ └ page width (0.1 mm)
- *   │   │      │  │   │ └ rows
- *   │   │      │  │   └ cols
+ * Format (fixed width, uppercase base36, 35 chars → fits QR version 2-M, capacity 38):
+ *   MX2 PPPPPP SS FFF NNN C R WWW HHH CCC DDD GG KK
+ *   │   │      │  │   │   │ │ │   │   │   │   │  └ checksum
+ *   │   │      │  │   │   │ │ │   │   │   │   └ gutter (0.1 mm)
+ *   │   │      │  │   │   │ │ │   │   │   └ cell height (0.1 mm)
+ *   │   │      │  │   │   │ │ │   │   └ cell width (0.1 mm)
+ *   │   │      │  │   │   │ │ │   └ page height (0.1 mm)
+ *   │   │      │  │   │   │ │ └ page width (0.1 mm)
+ *   │   │      │  │   │   │ └ rows
+ *   │   │      │  │   │   └ cols
+ *   │   │      │  │   └ total frames in the print run (0 = unknown)
  *   │   │      │  └ first frame index
  *   │   │      └ sheet index
  *   │   └ project id
@@ -24,6 +25,7 @@ import type { SheetCodePayload } from './types';
 const FIELDS = [
   ['sheetIndex', 2],
   ['firstFrameIndex', 3],
+  ['frameCount', 3],
   ['cols', 1],
   ['rows', 1],
   ['pageWidthMm', 3],
@@ -61,6 +63,7 @@ export function encodeSheetCode(p: SheetCodePayload): string {
   const values: Record<string, number> = {
     sheetIndex: p.sheetIndex,
     firstFrameIndex: p.firstFrameIndex,
+    frameCount: p.frameCount ?? 0,
     ...p.geometry,
   };
   let body = SHEET_CODE_VERSION + p.projectId;
@@ -91,6 +94,7 @@ export function decodeSheetCode(text: string): SheetCodePayload | null {
     projectId,
     sheetIndex: v.sheetIndex,
     firstFrameIndex: v.firstFrameIndex,
+    ...(v.frameCount ? { frameCount: v.frameCount } : {}),
     geometry: {
       pageWidthMm: v.pageWidthMm,
       pageHeightMm: v.pageHeightMm,

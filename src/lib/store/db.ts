@@ -9,7 +9,18 @@ import type { BlobKind, BlobRow, ProjectRecord } from './types';
 
 interface MixyDB extends DBSchema {
   projects: { key: string; value: ProjectRecord; indexes: { updatedAt: number } };
-  blobs: { key: string; value: BlobRow; indexes: { projectId: string; projectKind: [string, string] } };
+  blobs: { key: string; value: StoredBlobRow; indexes: { projectId: string; projectKind: [string, string] } };
+}
+
+/**
+ * Binaries are stored as ArrayBuffer + MIME type, not as Blob objects: WebKit refuses Blobs in
+ * IndexedDB in ephemeral/private sessions ("Error preparing Blob/File data to be stored in object
+ * store"), while ArrayBuffers store in every engine. Rows written as `blob` by older builds still load.
+ */
+interface StoredBlobRow extends Omit<BlobRow, 'blob'> {
+  bytes?: ArrayBuffer;
+  type?: string;
+  blob?: Blob;
 }
 
 const DB_NAME = 'mixy';
@@ -58,11 +69,20 @@ export async function deleteProject(id: string): Promise<void> {
 
 export async function putBlobs(projectId: string, kind: BlobKind, items: { key: string | number; blob: Blob }[]): Promise<void> {
   if (!items.length) return;
+  // Read the bytes BEFORE opening the transaction: awaiting inside it would let it auto-commit.
+  const rows: StoredBlobRow[] = await Promise.all(
+    items.map(async ({ key, blob }) => ({
+      id: blobId(projectId, kind, key),
+      projectId,
+      kind,
+      key: String(key),
+      bytes: await blob.arrayBuffer(),
+      type: blob.type,
+    })),
+  );
   const d = await db();
   const tx = d.transaction('blobs', 'readwrite');
-  for (const { key, blob } of items) {
-    tx.store.put({ id: blobId(projectId, kind, key), projectId, kind, key: String(key), blob });
-  }
+  for (const row of rows) tx.store.put(row);
   await tx.done;
 }
 
@@ -81,5 +101,6 @@ export async function deleteBlobs(projectId: string, kind: BlobKind, keys?: (str
 }
 
 export async function loadBlobs(projectId: string): Promise<BlobRow[]> {
-  return (await db()).getAllFromIndex('blobs', 'projectId', projectId);
+  const rows = await (await db()).getAllFromIndex('blobs', 'projectId', projectId);
+  return rows.map(({ bytes, type, blob, ...rest }) => ({ ...rest, blob: blob ?? new Blob([bytes ?? new ArrayBuffer(0)], { type: type ?? '' }) }));
 }

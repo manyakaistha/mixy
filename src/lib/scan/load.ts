@@ -90,19 +90,44 @@ async function loadPdf(file: File, dpi: number, opts: TaskOptions, onPage: (img:
   }
 }
 
-export async function loadScanPagesImpl(files: File[], opts: TaskOptions & { dpi?: number } = {}): Promise<ScanPage[]> {
+export type SkipHandler = (fileName: string, reason: string) => void;
+
+/**
+ * Load every file it can. A file the browser can't decode (HEIC/TIFF in Chrome, a corrupt image)
+ * is reported through `onSkip` and the rest of the batch carries on; only if nothing loads does it throw.
+ */
+export async function loadScanPagesImpl(
+  files: File[],
+  opts: TaskOptions & { dpi?: number; onSkip?: SkipHandler } = {},
+): Promise<ScanPage[]> {
   const dpi = opts.dpi ?? 200;
   const pages: ScanPage[] = [];
+  const skipped: string[] = [];
   for (let i = 0; i < files.length; i++) {
     throwIfAborted(opts.signal);
     const f = files[i];
     opts.onProgress?.({ phase: `Loading ${f.name}`, done: i, total: files.length });
-    if (isPdf(f)) {
-      await loadPdf(f, dpi, opts, (image, pageNumber) => pages.push({ id: nextId(), fileName: f.name, pageNumber, image }));
-    } else {
-      pages.push({ id: nextId(), fileName: f.name, pageNumber: 1, image: await loadImage(f) });
+    try {
+      if (isPdf(f)) {
+        await loadPdf(f, dpi, opts, (image, pageNumber) => pages.push({ id: nextId(), fileName: f.name, pageNumber, image }));
+      } else {
+        pages.push({ id: nextId(), fileName: f.name, pageNumber: 1, image: await loadImage(f) });
+      }
+    } catch (e) {
+      if ((e as { name?: string })?.name === 'AbortError') throw e;
+      skipped.push(f.name);
+      opts.onSkip?.(f.name, unreadableReason(f));
     }
+  }
+  if (!pages.length && skipped.length) {
+    throw new Error(`Couldn't open ${skipped.join(', ')}. ${unreadableReason(files[0])}`);
   }
   opts.onProgress?.({ phase: 'Loaded scans', done: files.length, total: files.length });
   return pages;
+}
+
+function unreadableReason(f: File): string {
+  return /\.(heic|heif|tiff?)$/i.test(f.name) || /heic|heif|tiff/i.test(f.type)
+    ? 'This browser can’t open HEIC or TIFF. Export it as JPEG, PNG or PDF.'
+    : 'The file looks damaged or isn’t an image or PDF.';
 }

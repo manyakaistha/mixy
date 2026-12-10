@@ -63,7 +63,8 @@ function payloadFor(p: ProjectRecord, plan: SheetPlan, sheetIndex: number): Shee
   // printed, even if the settings changed since or this project started from scans alone).
   const read = p.scanPages.find((pg) => pg.kind === 'ok' && pg.detection?.payload)?.detection?.payload;
   const geometry = read?.geometry ?? plan.geometry;
-  return { projectId: sheetCodeId(p), sheetIndex, firstFrameIndex: sheetIndex * geometry.cols * geometry.rows, geometry };
+  const frameCount = p.sourceFrames.length || read?.frameCount;
+  return { projectId: sheetCodeId(p), sheetIndex, firstFrameIndex: sheetIndex * geometry.cols * geometry.rows, frameCount, geometry };
 }
 
 export function ScanStep() {
@@ -77,7 +78,11 @@ export function ScanStep() {
 
   const addFiles = async (files: File[]) => {
     try {
-      const results = await task.run((opts) => scan.processScans(files, { ...opts, fallbackGeometry: plan?.geometry }));
+      const skipped: { name: string; reason: string }[] = [];
+      const results = await task.run((opts) =>
+        scan.processScans(files, { ...opts, fallbackGeometry: plan?.geometry, onSkip: (name, reason) => skipped.push({ name, reason }) }),
+      );
+      for (const s of skipped) toast(`Couldn’t open ${s.name}. ${s.reason}`, 'error');
       if (!results) return;
       const pages = [];
       let recovered = 0;
@@ -95,7 +100,10 @@ export function ScanStep() {
         const st = r.status;
         const mine = st.kind === 'ok' && st.detection.payload.projectId === owner;
         const kind = st.kind === 'ok' ? (mine ? 'ok' : 'other-project') : st.kind;
-        const frames = kind === 'ok' ? r.frames.filter((f) => !total || f.index < total) : [];
+        // Unused cells on the last sheet aren't drawings: cap by the project's frames, or by the
+        // print-run size in the sheet code when this project has no frames of its own.
+        const limit = total || (st.kind === 'ok' ? (st.detection.payload.frameCount ?? 0) : 0);
+        const frames = kind === 'ok' ? r.frames.filter((f) => !limit || f.index < limit) : [];
         recovered += frames.length;
         const record: ScanPageRecord = {
           id: r.page.id,
@@ -318,7 +326,7 @@ function PageCard({ page, plan, pageBlob, onPlaceCorners }: { page: ScanPageReco
     try {
       const img = await blobToRgba(pageBlob);
       const payload = payloadFor(project, plan, sheet);
-      const frames = await cropPage(img, page.detection.corners, payload, project.sourceFrames.length);
+      const frames = await cropPage(img, page.detection.corners, payload, project.sourceFrames.length || (payload.frameCount ?? 0));
       await useProject.getState().resolveScanPage(page.id, { sheetIndex: sheet, manual: true, detection: { ...page.detection, payload } }, frames);
       toast(COPY.scan.added(frames.length), 'success');
     } catch (e) {
@@ -397,7 +405,7 @@ function CornerPanel({ page, plan, onClose }: { page: ScanPageRecord; plan: Shee
     try {
       const img = await blobToRgba(pageBlob);
       const payload = payloadFor(project, plan, sheet);
-      const frames = await cropPage(img, corners, payload, project.sourceFrames.length);
+      const frames = await cropPage(img, corners, payload, project.sourceFrames.length || (payload.frameCount ?? 0));
       const detection = scan.detectionFromCorners(img, corners, payload);
       await useProject.getState().resolveScanPage(page.id, { sheetIndex: sheet, manual: true, detection }, frames);
       toast(COPY.scan.added(frames.length), 'success');

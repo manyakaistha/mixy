@@ -118,6 +118,11 @@ export interface SheetIdentity {
   sheetIndex: number;
   /** Source-frame index of the first cell on this sheet. */
   firstFrameIndex: number;
+  /**
+   * Total frames in the print run (so unused cells on the last sheet aren't mistaken for
+   * drawings when scanning without the original project). Omitted/0 = unknown.
+   */
+  frameCount?: number;
 }
 
 /** The full payload carried by the sheet code. */

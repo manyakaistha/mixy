@@ -114,7 +114,7 @@ export async function writeSheetsPdf(input: SheetsPdfInput, opts: TaskOptions = 
       if (settings.showFrameNumbers) drawCentredText(page, frameLabel(idx), ptRect(cell.label, pageH), fonts.regular, 7, LABEL_GREY);
     }
 
-    const code = encodeSheetCode({ projectId, sheetIndex: s, firstFrameIndex: first, geometry: plan.geometry });
+    const code = encodeSheetCode({ projectId, sheetIndex: s, firstFrameIndex: first, frameCount: frames.length, geometry: plan.geometry });
     drawSheetCode(page, ctx, code);
     for (const m of layout.markers) drawMarker(page, ctx, m);
     drawCaption(page, ctx, {

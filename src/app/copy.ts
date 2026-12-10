@@ -78,7 +78,7 @@ export const COPY = {
     emptyAction: 'Go to Frames',
     download: 'Download PDF',
     building: 'Building PDF…',
-    downloaded: (n: number) => `PDF saved: ${n} ${n === 1 ? 'sheet' : 'sheets'}. Print at 100% scale (no “fit to page” needed).`,
+    downloaded: (n: number) => `PDF saved: ${n} ${n === 1 ? 'sheet' : 'sheets'}. Any print scale works: the corner markers handle it.`,
     failed: (msg: string) => `Couldn’t build the PDF: ${msg}. Try fewer frames per sheet, then download again.`,
     clamped: 'Too big for this grid. Using the largest size that fits.',
     printTip: 'Print on matte paper. Any scale works: the markers handle it.',
