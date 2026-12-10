@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowRight, Check, Crosshair, FileQuestion, ScanLine, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Crosshair, FileQuestion, ScanLine, Trash2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { MarkerCorner, Point, ScannedFrame, SheetCodePayload, SheetPlan } from '../../core/types';
 import { COPY, STEP_COPY } from '../copy';
@@ -288,7 +288,7 @@ function PageCard({ page, plan, pageBlob, onPlaceCorners }: { page: ScanPageReco
     if (page.kind === 'ok' || page.manual)
       return {
         tone: 'ok',
-        icon: <Check size={14} strokeWidth={2.5} />,
+        icon: null,
         text: `${COPY.scan.ok((page.sheetIndex ?? 0) + 1, sheetTotal)} ✓`,
         sub: page.manual ? 'Placed by hand' : `${page.frameIndices.length} drawings`,
       };

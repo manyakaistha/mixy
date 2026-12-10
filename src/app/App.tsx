@@ -1,7 +1,6 @@
 import { Component, useEffect, type ReactNode } from 'react';
 import { useProject } from '../lib/store';
 import { Button, EmptyState, Toaster } from '../ui';
-import { isMock } from './services';
 import { Rail } from './shell/Rail';
 import { FootageStep } from './steps/FootageStep';
 import { FramesStep } from './steps/FramesStep';
@@ -52,6 +51,11 @@ export function App() {
     void useProject.getState().boot();
   }, []);
 
+  // A new step starts at the top of the page.
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [step, projectId]);
+
   const View = STEP_VIEWS[step];
   return (
     <div className="app" data-ready={ready ? '1' : '0'}>
@@ -60,11 +64,6 @@ export function App() {
       </a>
       <Rail />
       <main id="main" className="stage" tabIndex={-1}>
-        {isMock && (
-          <p className="mockbadge mono" title="Library modules are mocked (?mock=1)">
-            mock data
-          </p>
-        )}
         {!ready ? (
           <div className="booting" aria-busy="true" />
         ) : bootError ? (

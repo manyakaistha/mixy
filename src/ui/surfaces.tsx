@@ -27,7 +27,7 @@ export function Card({
         <header className="card__head">
           <div>
             {eyebrow && <p className="eyebrow">{eyebrow}</p>}
-            {title && <h3 className="card__title">{title}</h3>}
+            {title && <h2 className="card__title">{title}</h2>}
           </div>
           {action}
         </header>

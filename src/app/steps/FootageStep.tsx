@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { COPY, STEP_COPY } from '../copy';
 import { errorMessage, video } from '../services';
 import { StepFrame, Summary } from '../shell/StepFrame';
-import { formatBytes, formatTimecode, toast, useProject } from '../../lib/store';
+import { formatBytes, toast, useProject } from '../../lib/store';
 import { Button, Callout, Card, Dropzone, Group, NumberField, Stat, useObjectUrl } from '../../ui';
 
 const VIDEO_ACCEPT = 'video/*,.mp4,.mov,.m4v,.webm,.mkv';
@@ -119,7 +119,7 @@ export function FootageStep() {
               )}
             </div>
             <div className="meta-strip">
-              <Stat label="Duration" value={formatTimecode(info.durationSec, info.nativeFps ?? 24)} />
+              <Stat label="Duration" value={info.durationSec.toFixed(2)} unit="s" />
               <Stat label="Resolution" value={`${info.width}×${info.height}`} />
               <Stat label="Frame rate" value={info.nativeFps ? info.nativeFps.toFixed(info.nativeFps % 1 ? 2 : 0) : '—'} unit="fps" />
               <Stat label="File" value={project.video ? formatBytes(project.video.size) : '—'} />

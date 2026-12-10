@@ -19,6 +19,14 @@
   grid-template-columns: auto 1fr;
   gap: var(--space-2);
 }
+.cta-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.self-start {
+  align-self: flex-start;
+}
 .footnote {
   display: flex;
   align-items: center;
@@ -269,7 +277,7 @@
   padding: var(--space-8);
 }
 .paper {
-  --pad: 64px;
+  --pad: 0px;
   width: min(calc((100cqw - var(--pad)) * var(--zoom)), calc((100cqh - var(--pad)) * var(--zoom) * var(--ar)));
   box-shadow: var(--shadow-paper);
   background: #fffefb;

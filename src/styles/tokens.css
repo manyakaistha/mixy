@@ -72,7 +72,7 @@
 
   --ink: #1c1a16;             /* primary text */
   --ink-2: #4a4539;           /* secondary text */
-  --ink-3: #7a7364;           /* muted / captions */
+  --ink-3: #686152;           /* muted / captions — ≥4.5:1 on bg-app, surface and sunken */
   --ink-4: #a9a191;           /* placeholders, disabled */
   --ink-inverse: #f6f2e8;
 
@@ -81,9 +81,10 @@
   --line-ink: #1c1a16;
 
   /* Riso vermilion — the one loud colour. Use for primary actions and the active step only. */
-  --accent: #e4572e;
-  --accent-hover: #cc4520;
-  --accent-press: #b33b19;
+  /* Darkened from #e4572e so white button text meets 4.5:1 (WCAG AA). */
+  --accent: #cf4a22;
+  --accent-hover: #b93f1b;
+  --accent-press: #a2361a;
   --accent-soft: #fbe2d7;
   --accent-ink: #ffffff;      /* text on accent */
   --accent-text: #b83d19;     /* accent used as text on paper (AA on --bg-surface) */
@@ -94,11 +95,11 @@
   /* Highlighter yellow — playheads and "you are here". */
   --marker: #f3d23c;
 
-  --success: #2c7a4b;
+  --success: #256b41;
   --success-soft: #dcefe2;
-  --warning: #a86b00;
+  --warning: #8a5800;
   --warning-soft: #f8ead0;
-  --danger: #c2362b;
+  --danger: #a82d23;
   --danger-soft: #f7dcd8;
 
   --focus-ring: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--blue);

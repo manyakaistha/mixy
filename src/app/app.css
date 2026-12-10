@@ -4,7 +4,6 @@
 .app {
   display: grid;
   grid-template-columns: var(--rail-width) minmax(0, 1fr);
-  height: 100%;
   min-height: 100vh;
 }
 
@@ -56,6 +55,11 @@
   line-height: 1;
   letter-spacing: -0.01em;
   transform: translateY(1px);
+}
+.rail__tag.is-mock {
+  background: var(--marker);
+  border-color: transparent;
+  color: #1c1a16;
 }
 .rail__tag {
   font-family: var(--font-mono);
@@ -320,21 +324,6 @@
   min-width: 0;
   outline: none;
 }
-.mockbadge {
-  position: fixed;
-  top: var(--space-3);
-  right: var(--space-3);
-  z-index: 30;
-  margin: 0;
-  padding: 2px 8px;
-  font-size: var(--text-2xs);
-  color: var(--ink-2);
-  background: var(--marker);
-  color: #1c1a16;
-  border-radius: var(--radius-pill);
-  pointer-events: none;
-  opacity: 0.9;
-}
 .booting {
   height: 100vh;
 }
@@ -424,8 +413,9 @@
 }
 .summary {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-3);
+  grid-template-columns: repeat(3, auto);
+  justify-content: space-between;
+  gap: var(--space-4);
 }
 .summary--2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -490,9 +480,17 @@
     gap: var(--space-2);
     padding: 0 var(--space-2);
   }
-  .steps__item:not(.is-current) .steps__label,
   .steps__meta {
     display: none;
+  }
+  /* keep the step name in the accessibility tree, hide it visually */
+  .steps__item:not(.is-current) .steps__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
   }
   .rail__bottom {
     margin: 0;
@@ -537,9 +535,5 @@
     right: var(--space-3);
     bottom: var(--space-3);
     align-items: stretch;
-  }
-  .mockbadge {
-    top: auto;
-    bottom: var(--space-2);
   }
 }

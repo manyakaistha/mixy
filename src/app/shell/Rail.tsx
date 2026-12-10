@@ -12,6 +12,7 @@ import {
 } from '../../lib/store';
 import { ConfirmDialog, IconButton, cx } from '../../ui';
 import { useTheme } from './theme';
+import { isMock } from '../services';
 
 export function Logo() {
   return (
@@ -46,6 +47,7 @@ export function StepRail() {
                 className={cx('steps__item', `is-${state}`, current && 'is-current', !ready && 'is-blocked')}
                 aria-current={current ? 'step' : undefined}
                 data-step={id}
+                title={STEP_COPY[id].label}
                 onClick={() => setStep(id)}
               >
                 <span className="steps__badge" aria-hidden>
@@ -227,7 +229,13 @@ export function Rail() {
     <header className="rail">
       <div className="rail__top">
         <Logo />
-        <span className="rail__tag">studio</span>
+        {isMock ? (
+          <span className="rail__tag is-mock" title="Library modules are mocked (?mock=1)">
+            mock data
+          </span>
+        ) : (
+          <span className="rail__tag">studio</span>
+        )}
       </div>
       <StepRail />
       <div className="rail__bottom">

@@ -201,10 +201,14 @@ export function SheetsStep() {
           <Group title="Frames per sheet">
             <SegmentedControl
               label="Frames per sheet"
-              size="sm"
               value={String(project.sheetPreset)}
-              onChange={(v) => (v === 'custom' ? setSheet({}, 'custom') : applyPreset(Number(v)))}
-              options={[...PRESETS.map((n) => ({ value: String(n), label: String(n) })), { value: 'custom', label: 'Custom' }]}
+              onChange={(v) => applyPreset(Number(v))}
+              options={PRESETS.map((n) => ({ value: String(n), label: <span className="mono">{n}</span> }))}
+            />
+            <Toggle
+              label="Custom grid"
+              checked={project.sheetPreset === 'custom'}
+              onChange={(on) => (on ? setSheet({}, 'custom') : applyPreset(8))}
             />
             {project.sheetPreset === 'custom' ? (
               <div className="row">

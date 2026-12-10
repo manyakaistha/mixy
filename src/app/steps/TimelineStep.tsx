@@ -322,7 +322,7 @@ function TimelineEditor({
               <IconButton label={playing ? 'Pause' : 'Play'} variant="secondary" onClick={() => setPlaying((p) => !p)} data-testid="play" className="player__play">
                 {playing ? <Pause size={16} /> : <Play size={16} />}
               </IconButton>
-              <span className="player__tc mono" aria-live="off">
+              <span className="player__tc mono" aria-live="off" title="Timecode (minutes:seconds:frames)">
                 {formatTimecode(pos / timeline.fps, timeline.fps)}
                 <span className="player__tc-total"> / {formatTimecode(dur, timeline.fps)}</span>
               </span>
@@ -434,9 +434,9 @@ function TimelineEditor({
                   <div className="hold-row">
                     <SegmentedControl
                       label="Hold"
-                      value={commonHold != null && HOLDS.includes(commonHold) ? String(commonHold) : 'custom'}
-                      onChange={(v) => v !== 'custom' && setHold(Number(v))}
-                      options={[...HOLDS.map((h) => ({ value: String(h), label: `×${h}` })), { value: 'custom', label: 'Custom' }]}
+                      value={commonHold != null && HOLDS.includes(commonHold) ? String(commonHold) : ''}
+                      onChange={(v) => setHold(Number(v))}
+                      options={HOLDS.map((h) => ({ value: String(h), label: `×${h}` }))}
                     />
                     <NumberField ariaLabel="Custom hold" size="sm" unit="×" min={1} max={48} value={commonHold ?? 2} onChange={setHold} testId="hold-input" />
                   </div>
@@ -500,7 +500,7 @@ function TimelineEditor({
           <Summary>
             <Stat label="Drawings" value={enabledCount} />
             <Stat label="Frames" value={exportLen} testId="stat-output-frames" />
-            <Stat label="Duration" value={formatTimecode(exportLen / timeline.fps, timeline.fps)} />
+            <Stat label="Duration" value={(exportLen / timeline.fps).toFixed(2)} unit="s" />
           </Summary>
           <Button variant="primary" size="lg" block iconRight={<ArrowRight />} onClick={() => setStep('export')}>
             {COPY.timeline.next}

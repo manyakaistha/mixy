@@ -99,7 +99,8 @@ export function SegmentedControl<T extends string>({
   size?: 'sm' | 'md';
   className?: string;
 }) {
-  const idx = Math.max(0, options.findIndex((o) => o.value === value));
+  const found = options.findIndex((o) => o.value === value);
+  const idx = Math.max(0, found);
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const onKey = (e: KeyboardEvent) => {
     const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
@@ -117,7 +118,7 @@ export function SegmentedControl<T extends string>({
       style={{ ['--seg-n' as string]: options.length, ['--seg-i' as string]: idx }}
       onKeyDown={onKey}
     >
-      <span className="seg__pill" aria-hidden />
+      {found >= 0 && <span className="seg__pill" aria-hidden />}
       {options.map((o, i) => (
         <button
           key={o.value}
@@ -126,10 +127,10 @@ export function SegmentedControl<T extends string>({
           }}
           type="button"
           role="radio"
-          aria-checked={i === idx}
+          aria-checked={i === found}
           tabIndex={i === idx ? 0 : -1}
           title={o.title}
-          className={cx('seg__opt', i === idx && 'is-selected')}
+          className={cx('seg__opt', i === found && 'is-selected')}
           onClick={() => onChange(o.value)}
         >
           {o.label}
@@ -406,7 +407,7 @@ export function Group({ title, children, action }: { title: string; children: Re
   return (
     <section className="group" aria-label={title}>
       <header className="group__head">
-        <h3 className="eyebrow">{title}</h3>
+        <h2 className="eyebrow">{title}</h2>
         {action}
       </header>
       <div className="group__body">{children}</div>

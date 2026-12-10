@@ -167,7 +167,7 @@ export function FramesStep() {
                 {ex.startSec.toFixed(2)}s → {(ex.endSec ?? info.durationSec).toFixed(2)}s
               </span>
             </p>
-            <Button size="sm" variant="ghost" onClick={() => setStep('footage')}>
+            <Button size="sm" variant="secondary" className="self-start" onClick={() => setStep('footage')}>
               Edit trim
             </Button>
           </Group>
@@ -184,12 +184,12 @@ export function FramesStep() {
             <Progress done={task.progress.done} total={task.progress.total} phase={task.progress.phase} onCancel={task.cancel} label="Extracting frames" />
           )}
           {!task.running && project.sourceFrames.length > 0 && !stale ? (
-            <div className="cta-pair">
-              <Button variant="secondary" size="lg" onClick={extract} disabled={!planned}>
-                {COPY.frames.reextract}
-              </Button>
-              <Button variant="primary" size="lg" iconRight={<ArrowRight />} onClick={() => setStep('sheets')}>
+            <div className="cta-stack">
+              <Button variant="primary" size="lg" block iconRight={<ArrowRight />} onClick={() => setStep('sheets')}>
                 {COPY.frames.next}
+              </Button>
+              <Button variant="ghost" size="sm" block onClick={extract} disabled={!planned}>
+                {COPY.frames.reextract}
               </Button>
             </div>
           ) : (
