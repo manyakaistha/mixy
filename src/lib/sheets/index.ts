@@ -3,7 +3,9 @@
  * Writes the printable PDF exactly as described by core/layout.ts.
  */
 import type { SheetPlan, SheetSettings, SourceFrame } from '../../core/types';
-import { NotImplementedError, type TaskOptions } from '../notImplemented';
+import type { TaskOptions } from '../notImplemented';
+import { writeSheetsPdf } from './pdf';
+import { sheetCodeMatrix as qrMatrix } from './qr';
 
 export interface SheetsPdfInput {
   frames: SourceFrame[];
@@ -13,12 +15,19 @@ export interface SheetsPdfInput {
   projectName: string;
 }
 
-/** Build the multi-page PDF (one page per sheet). Returns the PDF bytes. */
-export async function generateSheetsPdf(_input: SheetsPdfInput, _opts: TaskOptions = {}): Promise<Uint8Array> {
-  throw new NotImplementedError('generateSheetsPdf');
+/**
+ * Build the multi-page PDF (one page per sheet). Returns the PDF bytes.
+ * Frame labels are printed 1-based ("0001" = frame index 0); the caption's
+ * "Frames 17–24" uses the same 1-based numbering.
+ */
+export async function generateSheetsPdf(input: SheetsPdfInput, opts: TaskOptions = {}): Promise<Uint8Array> {
+  return writeSheetsPdf(input, opts);
 }
 
-/** QR module matrix (true = dark) for a sheet code. Shared with the scan test renderer. */
-export function sheetCodeMatrix(_code: string): boolean[][] {
-  throw new NotImplementedError('sheetCodeMatrix');
+/**
+ * QR module matrix (true = dark) for a sheet code. Shared with the scan test renderer.
+ * Modules only, no quiet zone (`matrix[row][col]`).
+ */
+export function sheetCodeMatrix(code: string): boolean[][] {
+  return qrMatrix(code);
 }
