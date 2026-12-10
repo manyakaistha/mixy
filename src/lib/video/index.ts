@@ -4,6 +4,7 @@
  */
 import type { ExtractionSettings, SourceFrame, VideoInfo } from '../../core/types';
 import { NotImplementedError, type TaskOptions } from '../notImplemented';
+import { plannedFrameTimes as planTimes } from './frameTimes';
 
 /** Duration, size, aspect and (best-effort) native fps of a video file. */
 export async function probeVideo(_file: Blob): Promise<VideoInfo> {
@@ -11,8 +12,8 @@ export async function probeVideo(_file: Blob): Promise<VideoInfo> {
 }
 
 /** Pure: the source timestamps (seconds) that `extractFrames` will sample. */
-export function plannedFrameTimes(_info: VideoInfo, _settings: ExtractionSettings): number[] {
-  throw new NotImplementedError('plannedFrameTimes');
+export function plannedFrameTimes(info: VideoInfo, settings: ExtractionSettings): number[] {
+  return planTimes(info, settings);
 }
 
 /**
