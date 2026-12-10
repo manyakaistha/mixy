@@ -56,7 +56,8 @@ async function waitSaved(page: Page) {
 test('walks all six steps and persists the project', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  // Vite's dev-only dependency re-optimisation (504 "Outdated Optimize Dep") is server noise, not an app error.
+  page.on('console', (m) => m.type() === 'error' && !m.text().includes('Outdated Optimize Dep') && errors.push(m.text()));
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/?mock=1');
   // first load can be slow while Vite optimises deps
@@ -215,7 +216,8 @@ test('boots without mocks and every step renders with partial data', async ({ pa
 test('creates, renames and deletes projects with a confirm', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  // Vite's dev-only dependency re-optimisation (504 "Outdated Optimize Dep") is server noise, not an app error.
+  page.on('console', (m) => m.type() === 'error' && !m.text().includes('Outdated Optimize Dep') && errors.push(m.text()));
   await page.goto('/?mock=1');
   await expect(page.locator('.app')).toHaveAttribute('data-ready', '1', { timeout: 30_000 });
   const rename = async (name: string) => {

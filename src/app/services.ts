@@ -8,10 +8,17 @@ import type * as SheetsApi from '../lib/sheets/index';
 import type * as ScanApi from '../lib/scan/index';
 import type * as ExportApi from '../lib/export/index';
 
-export type VideoService = typeof VideoApi;
-export type SheetsService = typeof SheetsApi;
-export type ScanService = typeof ScanApi;
-export type ExportService = typeof ExportApi;
+/*
+ * The contract the UI relies on: exactly the documented public functions, with the real signatures.
+ * Modules may export more helpers; mocks only have to implement these.
+ */
+export type VideoService = Pick<typeof VideoApi, 'probeVideo' | 'plannedFrameTimes' | 'extractFrames'>;
+export type SheetsService = Pick<typeof SheetsApi, 'generateSheetsPdf' | 'sheetCodeMatrix'>;
+export type ScanService = Pick<typeof ScanApi, 'loadScanPages' | 'detectSheet' | 'detectionFromCorners' | 'warpCells' | 'processScans'>;
+export type ExportService = Pick<
+  typeof ExportApi,
+  'expandTimeline' | 'timelineDurationSec' | 'detectCapabilities' | 'composeFrame' | 'exportVideo' | 'exportFrames' | 'downloadBlob'
+>;
 
 export interface Services {
   video: VideoService;
