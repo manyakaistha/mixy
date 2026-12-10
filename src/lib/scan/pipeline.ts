@@ -101,7 +101,11 @@ function toResult(page: ScanPage, r: CoreResult): PageResult {
 
 async function withAbort<T>(p: Promise<T>, signal: AbortSignal | undefined, onAbort: () => void): Promise<T> {
   if (!signal) return p;
-  throwIfAborted(signal);
+  if (signal.aborted) {
+    p.catch(() => {}); // it will reject once the pool is torn down; nobody is waiting for it
+    onAbort();
+    throwIfAborted(signal);
+  }
   return new Promise<T>((resolve, reject) => {
     const h = () => {
       onAbort();
@@ -130,6 +134,7 @@ export async function processScansImpl(files: File[], opts: TaskOptions & { fall
   const total = pages.length;
   let done = 0;
   opts.onProgress?.({ phase: 'Finding sheets', done, total });
+  throwIfAborted(opts.signal);
   const tick = () => opts.onProgress?.({ phase: 'Finding sheets', done: ++done, total });
 
   if (!canUseWorkers()) {
