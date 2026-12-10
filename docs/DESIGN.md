@@ -4,6 +4,18 @@ Mixy is a studio tool for designers and animators. Its look should feel like the
 **cartridge paper, riso ink, a lightbox at night.** It should be calm and editorial, with one loud colour.
 
 Tokens live in `src/styles/tokens.css`. Components must use tokens and never hard-code values.
+Screenshots of every step (light, dark and 760px, from mock data, plus `real-*` from a true
+end-to-end run) live in `docs/screenshots/`. The design and accessibility review log is in
+`docs/screenshots/REVIEW.md`.
+
+> **As built (supersedes the original spec where they differ):**
+> - Light-theme `--accent` is `#cf4a22` (was `#e4572e`) so white text on primary buttons reaches 4.5:1. `--ink-3`, `--success`, `--warning` and `--danger` were also darkened for AA contrast.
+> - Step titles are 64px display serif (was 34px). Upcoming steps use ink-2/ink-3 (was ink-4).
+> - Steps are **never locked**. A step with missing inputs shows an empty state, so an old project can go straight to Scan.
+> - Export has no inspector. Its settings live in the two cards.
+> - Paper white and the player background are fixed colours, so paper reads as paper in both themes.
+> - A custom grid is a toggle under the presets. A custom hold is the number field next to ×1/×2/×3.
+> - Exports and PDF generation keep running when you leave their step. The rail shows a spinner on that step.
 
 ## Principles
 

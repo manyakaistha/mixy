@@ -7,3 +7,4 @@ test-results
 .DS_Store
 .vite
 *.tsbuildinfo
+e2e/fixtures/scale-*.mp4

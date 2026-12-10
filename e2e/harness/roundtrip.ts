@@ -102,13 +102,13 @@ export async function pdfToScans(
   return scans;
 }
 
-async function run(damage: ScanDamage) {
+async function run(damage: ScanDamage, videoUrl = '/e2e/fixtures/sample-16x9.mp4') {
   const log: string[] = [];
   const t0 = performance.now();
   const lap = (m: string) => log.push(`${(performance.now() - t0).toFixed(0)}ms ${m}`);
 
   // 1. Video → frames (default 12 fps)
-  const video = await (await fetch('/e2e/fixtures/sample-16x9.mp4')).blob();
+  const video = await (await fetch(videoUrl)).blob();
   const info = await probeVideo(video);
   const frames = await extractFrames(video, DEFAULT_EXTRACTION);
   lap(`extracted ${frames.length} frames`);
@@ -170,6 +170,8 @@ async function run(damage: ScanDamage) {
     videoHeight: v.videoHeight,
     videoDuration: v.duration,
     expectedDuration: (recovered.size * 2) / 24,
+    pdfBytes: pdfBytes.length,
+    mp4Bytes: mp4.size,
   };
 }
 

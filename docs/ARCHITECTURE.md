@@ -21,6 +21,18 @@ We print the sheets ourselves, so every page carries:
 
 Cells are located relative to the markers, so printer "fit to page" scaling and scanner offsets don't matter. `src/core/layout.ts` is the single source of truth. The PDF writer draws exactly `layoutFromGeometry()` and the scan reader crops exactly the same rectangles.
 
+Sheet codes carry the project id, so a project that starts from scans alone (a fresh browser or cleared storage) **adopts** the id printed on the first sheet it reads (`ProjectRecord.sheetCodeId`), and every drawing is recovered.
+
+## Verification
+
+| Command | What it proves |
+|---|---|
+| `npm test` | Unit tests: layout and sheet-code contract, frame timing, PDF structure, timeline expansion, and 48 seeded synthetic scan variants (rotation 0/90/180/270 ±6°, scale 0.9–1.1, perspective ≤4%, blur, noise, lighting, at 150 and 300 dpi, with adversarial artwork) |
+| `npm run e2e` | Real Chromium against the dev server. Each module in isolation, plus `roundtrip.spec.ts` (module APIs end to end under three kinds of scan damage), plus `app.spec.ts`, which drives **the real UI with no mocks** through the whole loop for 16:9/fps mode and 9:16/count mode, imports the scans in a fresh profile, and fails on any off-origin request |
+| `npm run e2e:prod` | `app.spec.ts` against the production build (`dist/` via `vite preview`) |
+| `SCALE=1 npx playwright test e2e/scale.spec.ts` | 1080p × 20s → 240 frames → 30 sheets, timed (needs the fixture; see e2e/README.md) |
+| `SCAN_PROBE=1 npx vitest run src/lib/scan/scan.probe.test.ts --reporter=verbose` | Detection limits outside the guaranteed envelope |
+
 ## Module ownership
 
 | Path | Owner | Notes |

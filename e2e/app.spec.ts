@@ -91,12 +91,20 @@ async function probeMp4(page: Page, mp4: Buffer) {
   }, mp4.toString('base64'));
 }
 
-async function scanAndExport(page: Page, scans: ScanFile[], sheets: number, drawings: number, outputFrames: number) {
+/** `SHOTS=1` saves screenshots of the real (non-mock) flow into docs/screenshots/. */
+async function shot(page: Page, name: string) {
+  if (!process.env.SHOTS) return;
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(here, '../docs/screenshots', `${name}.png`) });
+}
+
+async function scanAndExport(page: Page, scans: ScanFile[], sheets: number, drawings: number, outputFrames: number, shotTag = 'x') {
   await gotoStep(page, 'scan');
   await page.getByTestId('scan-input').setInputFiles(scans);
   await expect(page.getByTestId('scan-page')).toHaveCount(sheets, { timeout: 60_000 });
   await expect(page.locator('[data-testid="scan-page"][data-kind="ok"]')).toHaveCount(sheets, { timeout: 60_000 });
   await expect(page.getByTestId('stat-drawings')).toHaveText(String(drawings));
+  await shot(page, `real-scan-${shotTag}`);
 
   await page.getByRole('button', { name: 'Open timeline' }).click();
   await expect(page.getByTestId('filmstrip').getByRole('option')).toHaveCount(drawings);
@@ -106,6 +114,7 @@ async function scanAndExport(page: Page, scans: ScanFile[], sheets: number, draw
   const video = await download(page, () => page.getByTestId('render-video').click());
   expect(video.name).toMatch(/\.mp4$/);
   expect(video.bytes.subarray(4, 8).toString()).toBe('ftyp');
+  await shot(page, `real-export-${shotTag}`);
   return { mp4: video.bytes, probe: await probeMp4(page, video.bytes) };
 }
 
@@ -135,7 +144,7 @@ test('16:9 at 12 fps: video → PDF → upside-down scans → MP4 + frames; scan
   expect(scans).toHaveLength(6);
 
   // 4–6 · Scan → timeline (24 fps, hold 2 → 96 frames) → MP4
-  const { probe, mp4 } = await scanAndExport(page, scans, 6, 48, 96);
+  const { probe, mp4 } = await scanAndExport(page, scans, 6, 48, 96, '16x9');
   console.log('16:9 export', probe, 'mp4 bytes', mp4.length);
   expect(Math.abs(probe.duration - 4)).toBeLessThan(0.15);
   expect(probe.width).toBeGreaterThan(probe.height);
@@ -157,7 +166,7 @@ test('16:9 at 12 fps: video → PDF → upside-down scans → MP4 + frames; scan
   // alone must be enough to recover every drawing and export.
   const fresh = await browser.newContext();
   const f = await openApp(fresh);
-  const again = await scanAndExport(f.page, scans, 6, 48, 96);
+  const again = await scanAndExport(f.page, scans, 6, 48, 96, 'fresh');
   console.log('fresh-profile export', again.probe);
   expect(again.probe.duration).toBeGreaterThan(3.5);
   expect(f.errors).toEqual([]);
@@ -199,7 +208,7 @@ test('9:16 in frame-count mode: 20 frames, 4×2 grid, portrait export', async ({
   expect(scans).toHaveLength(3);
 
   // 20 drawings over 2 s = 10 fps → hold round(24/10) = 2 → 40 output frames.
-  const { probe } = await scanAndExport(page, scans, 3, 20, 40);
+  const { probe } = await scanAndExport(page, scans, 3, 20, 40, '9x16');
   console.log('9:16 export', probe);
   expect(probe.height).toBeGreaterThan(probe.width);
   expect(Math.abs(probe.duration - 40 / 24)).toBeLessThan(0.15);

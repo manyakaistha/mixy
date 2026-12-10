@@ -4,21 +4,37 @@
 
 **Video → paper → video.** A client-side studio for mixed-media animation.
 
-1. Drop in a video. Mixy samples frames (default **12 fps**, the standard "on twos" cadence for rotoscope and mixed media).
-2. Lay the frames out on printable sheets (default **A4, 8 frames per sheet**). Choose paper, grid, and frame size, then download a PDF.
-3. Print, then draw, paint, and collage on the sheets.
-4. Scan them back in (photos or multi-page PDFs, in any order and any orientation). Mixy finds each sheet's registration marks and code and crops every frame automatically.
-5. Arrange the drawings on a timeline (default 24 fps, each drawing held for 2 frames).
-6. Export an MP4/WebM video, a folder or zip of frames, or both.
+1. **Footage**: drop in a video and trim it.
+2. **Frames**: sample frames at a rate (default **12 fps**, "animating on twos") or as a total count.
+3. **Sheets**: lay the frames out for print. The default is **A4, 8 frames per sheet**, with the grid fitted to the clip's shape (2×4 for 16:9, 4×2 for 9:16). You choose the paper (A3/A4/A5/B5/Letter/Legal/Tabloid/custom), orientation, frames per sheet, frame size in mm, gutter, and how the source frame is printed (full, faded, outline, blank). Then download the PDF.
+4. Print it and draw, paint or collage on the sheets.
+5. **Scan**: scan or photograph them back in any order and any way up, as images or multi-page PDFs. Each sheet carries corner registration marks and a small code, so Mixy straightens the page and crops every frame automatically. If a page can't be read, you pick the sheet or drag the four corners by hand.
+6. **Timeline**: the default is 24 fps with each drawing held for 2 frames. Change holds, reorder, skip drawings, loop or ping-pong, and preview with onion skin.
+7. **Export**: an MP4 (or WebM), a folder or `.zip` of PNG/JPEG/WebP frames with a `timeline.json`, or both. You can overlay the drawings on the original footage.
 
-Nothing leaves your machine: there is no server, and everything runs in the browser.
+Nothing leaves your machine: there's no server, no uploads and no network requests. Projects are saved in the browser (IndexedDB), so you can come back days later with your scans. The sheet codes alone are enough to recover your drawings, even in a fresh browser.
 
 ```bash
 npm install
-npm run dev      # http://localhost:5173
-npm test         # unit tests
-npm run e2e      # end-to-end round trip in Chromium
-npm run build    # static site in dist/ (host anywhere)
+npm run dev        # http://localhost:5173
+npm run build      # static site in dist/ — host anywhere (MP4 export needs https or localhost)
+npm test           # unit tests
+npm run e2e        # Chromium end-to-end tests (needs: npx playwright install chromium)
+npm run e2e:prod   # end-to-end tests against the production build
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DESIGN.md](docs/DESIGN.md).
+## Measured (headless Chromium, Apple Silicon)
+
+| Run | Result |
+|---|---|
+| 4 s 640×360 clip → 48 frames → 6 A4 sheets → 200 dpi scans (straight, 183° + 0.92×, 88° + 0.85×) → MP4 | 48/48 frames recovered in the right slots, MP4 4.0 s, about 3 s end to end (`e2e/roundtrip.spec.ts`) |
+| 20 s 1080p clip, 1 s keyframes → 240 frames → 30 sheets → 179° scans → MP4 | 240/240 recovered; extract 11.0 s, PDF 0.2 s (21 MB), scan 2.5 s for 30 pages, encode 1.3 s (`e2e/scale.spec.ts`) |
+| Same clip with 8 s keyframe gaps | Extraction 52.6 s: frames are taken by seeking, so long GOPs are slow (phone footage is usually 1–2 s) |
+
+## Scan envelope
+
+- **Guaranteed** (48 seeded variants, all pass): 150–300 dpi, any quarter rotation ±6°, scale 0.9–1.1, perspective up to 4%, blur σ ≤1.2 px at 150 dpi, noise, brightness/contrast shifts, and busy artwork in the cells.
+- **Probed beyond that** (8 variants each): 100 dpi 8/8, any rotation angle 8/8, 7% perspective 8/8, contrast 0.45 8/8, uneven light 8/8. 75 dpi, noise σ15, page at 60% of the photo and blur σ1.6 each pass 7/8. Perspective of 10% passes 5/8 and blur σ2 passes 3/8. Use the manual corner editor for those.
+- All of this is tested on **simulated** scans (rasterised PDF plus damage). Before a big print run, print one sheet, scribble on it, and scan or photograph it to check your printer and scanner.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DESIGN.md](docs/DESIGN.md) and [docs/screenshots/](docs/screenshots/).
