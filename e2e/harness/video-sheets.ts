@@ -96,6 +96,45 @@ function decodeQrRegion(ctx: CanvasRenderingContext2D, r: { x: number; y: number
   return jsQR(img.data, w, h)?.data ?? null;
 }
 
+/**
+ * Apply the roundtrip's scan damage (scale onto an off-white bed, blur, JPEG) without rotation,
+ * then try to decode the sheet code from the crop where the code rect landed.
+ */
+async function decodeDamagedQr(
+  sheet: HTMLCanvasElement,
+  r: { x: number; y: number; width: number; height: number },
+  d: { scale: number; blurPx: number; jpegQuality: number },
+) {
+  const bedW = Math.round(sheet.width * 1.15);
+  const bedH = Math.round(sheet.height * 1.15);
+  const bed = document.createElement('canvas');
+  bed.width = bedW;
+  bed.height = bedH;
+  const b = bed.getContext('2d')!;
+  b.fillStyle = '#efece4';
+  b.fillRect(0, 0, bedW, bedH);
+  b.filter = d.blurPx > 0 ? `blur(${d.blurPx}px)` : 'none';
+  b.translate(bedW / 2, bedH / 2);
+  b.scale(d.scale, d.scale);
+  b.drawImage(sheet, -sheet.width / 2, -sheet.height / 2);
+  const jpeg = await new Promise<Blob>((res) => bed.toBlob((x) => res(x!), 'image/jpeg', d.jpegQuality));
+  const bmp = await createImageBitmap(jpeg);
+  const scan = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d', { willReadFrequently: true })!;
+  scan.drawImage(bmp, 0, 0);
+  const toBed = (xMm: number, yMm: number) => [
+    bedW / 2 + (mmToPx(xMm, DPI) - sheet.width / 2) * d.scale,
+    bedH / 2 + (mmToPx(yMm, DPI) - sheet.height / 2) * d.scale,
+  ];
+  const pad = 3;
+  const [x0, y0] = toBed(r.x - pad, r.y - pad);
+  const [x1, y1] = toBed(r.x + r.width + pad, r.y + r.height + pad);
+  const w = Math.round(x1 - x0);
+  const h = Math.round(y1 - y0);
+  const img = scan.getImageData(Math.round(x0), Math.round(y0), w, h);
+  const modulePx = (mmToPx(r.width, DPI) / 29) * d.scale; // 25 modules + 2×2 quiet
+  return { ...d, modulePx: Math.round(modulePx * 100) / 100, decoded: jsQR(img.data, w, h)?.data ?? null };
+}
+
 async function frameStats(frames: SourceFrame[]) {
   // Mean abs difference between consecutive frames (proves each seek landed on a new picture).
   const lumas: Float32Array[] = [];
@@ -163,6 +202,15 @@ async function run() {
   const markers = checkMarkers(ctx, plan.layout.markers);
   const code = decodeQrRegion(ctx, plan.layout.code);
   const expectedCode = encodeSheetCode({ projectId: PROJECT_ID, sheetIndex: 0, firstFrameIndex: 0, geometry: plan.geometry });
+  // Same damage levels as e2e/roundtrip.spec.ts (minus rotation).
+  const damagedQr = [];
+  for (const d of [
+    { scale: 1, blurPx: 0, jpegQuality: 0.9 },
+    { scale: 0.92, blurPx: 0.6, jpegQuality: 0.8 },
+    { scale: 0.85, blurPx: 1, jpegQuality: 0.7 },
+  ])
+    damagedQr.push(await decodeDamagedQr(canvas, plan.layout.code, d));
+  lap('damaged QR decodes');
 
   // Cells: the faded frame shows inside each cell (not paper-white), the gutter between cells is white.
   const cells = plan.layout.cells.map((c) => ({
@@ -203,6 +251,7 @@ async function run() {
     markers,
     code,
     expectedCode,
+    damagedQr,
     decoded: code ? decodeSheetCode(code) : null,
     cells,
     gutterLuma,

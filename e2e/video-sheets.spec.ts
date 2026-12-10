@@ -53,6 +53,8 @@ test('video → frames → printable sheets', async ({ page }) => {
   expect(r.pdfProgress.slice(0, 6)).toEqual([1, 2, 3, 4, 5, 6]);
   expect(r.markers.failures).toEqual([]);
   expect(r.code).toBe(r.expectedCode);
+  // The sheet code must survive the roundtrip's print/scan damage levels (rotation excluded).
+  for (const d of r.damagedQr) expect(d.decoded, JSON.stringify(d)).toBe(r.expectedCode);
   expect(r.decoded).toMatchObject({ projectId: 'VS0001', sheetIndex: 0, firstFrameIndex: 0 });
   for (const c of r.cells) {
     expect(c.centreLuma).toBeLessThan(250); // faded frame printed
