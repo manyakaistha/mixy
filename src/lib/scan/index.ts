@@ -12,7 +12,11 @@ import type {
   SheetDetection,
   SheetGeometry,
 } from '../../core/types';
-import { NotImplementedError, type TaskOptions } from '../notImplemented';
+import type { TaskOptions } from '../notImplemented';
+import { detectionFromCornersImpl, detectSheetImpl } from './detect';
+import { loadScanPagesImpl } from './load';
+import { applyPayloadImpl, processScansImpl } from './pipeline';
+import { warpCellsImpl } from './warp';
 
 /** One page of input: an image file, or one page of a (multi-page) PDF. */
 export interface ScanPage {
@@ -24,31 +28,31 @@ export interface ScanPage {
 }
 
 /** Decode images (jpg/png/webp/heic where the browser can) and PDFs (rasterised at `dpi`, default 200). */
-export async function loadScanPages(_files: File[], _opts: TaskOptions & { dpi?: number } = {}): Promise<ScanPage[]> {
-  throw new NotImplementedError('loadScanPages');
+export async function loadScanPages(files: File[], opts: TaskOptions & { dpi?: number } = {}): Promise<ScanPage[]> {
+  return loadScanPagesImpl(files, opts);
 }
 
 /** Find the four markers, solve the homography, read the sheet code. null if no sheet found. */
-export function detectSheet(_image: RgbaImage): SheetDetection | null {
-  throw new NotImplementedError('detectSheet');
+export function detectSheet(image: RgbaImage): SheetDetection | null {
+  return detectSheetImpl(image);
 }
 
 /** Manual fallback: the user dragged the four marker centres themselves. */
 export function detectionFromCorners(
   _image: RgbaImage,
-  _corners: Record<MarkerCorner, Point>,
-  _payload: SheetCodePayload,
+  corners: Record<MarkerCorner, Point>,
+  payload: SheetCodePayload,
 ): SheetDetection {
-  throw new NotImplementedError('detectionFromCorners');
+  return detectionFromCornersImpl(corners, payload);
 }
 
 /** Perspective-correct every cell of a detected sheet. `insetMm` trims the printed border. */
 export function warpCells(
-  _image: RgbaImage,
-  _detection: SheetDetection & { payload: SheetCodePayload },
-  _opts?: { insetMm?: number; pxPerMm?: number },
+  image: RgbaImage,
+  detection: SheetDetection & { payload: SheetCodePayload },
+  opts?: { insetMm?: number; pxPerMm?: number },
 ): { slot: number; image: RgbaImage }[] {
-  throw new NotImplementedError('warpCells');
+  return warpCellsImpl(image, detection, opts);
 }
 
 export type PageStatus =
@@ -68,8 +72,36 @@ export interface PageResult {
  * tells us which sheet it is.
  */
 export async function processScans(
-  _files: File[],
-  _opts: TaskOptions & { fallbackGeometry?: SheetGeometry } = {},
+  files: File[],
+  opts: TaskOptions & { fallbackGeometry?: SheetGeometry } = {},
 ): Promise<PageResult[]> {
-  throw new NotImplementedError('processScans');
+  return processScansImpl(files, opts);
 }
+
+/**
+ * Crop a `no-code` page (or a `no-sheet` page whose marker centres the user placed by hand)
+ * once the UI knows which sheet it is — e.g. `{ ...identity, geometry: fallbackGeometry }`.
+ * The homography is rebuilt from `corners` (default: the detected marker centres) and the
+ * payload's exact geometry, never from the provisional frame. Returns an `ok` PageResult.
+ */
+export async function applyPayload(
+  result: PageResult,
+  payload: SheetCodePayload,
+  corners?: Record<MarkerCorner, Point>,
+  opts: TaskOptions = {},
+): Promise<PageResult> {
+  return applyPayloadImpl(result, payload, corners, opts);
+}
+
+/**
+ * Confidence guide for the UI: ≥ REVIEW_CONFIDENCE = all four markers agree with the printed
+ * geometry; between AUTO_CROP_MIN_CONFIDENCE and REVIEW_CONFIDENCE = cropped from 3 markers
+ * (exact on flatbed scans, approximate on angled phone photos) → worth showing for review.
+ * Below AUTO_CROP_MIN_CONFIDENCE pages are returned as 'no-code' (payload kept in detection).
+ */
+export const REVIEW_CONFIDENCE = 0.8;
+export { AUTO_CROP_MIN_CONFIDENCE } from './core';
+
+// Extra exports (additive): useful to the UI for previews and to tests.
+export { scanPxPerMm, MAX_PX_PER_MM } from './warp';
+export { markerMm } from './detect';
