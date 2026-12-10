@@ -6,7 +6,7 @@ import { COPY, STEP_COPY } from '../copy';
 import { errorMessage, exporter } from '../services';
 import { StepFrame } from '../shell/StepFrame';
 import { slugify, useTask } from '../useTask';
-import { formatTimecode, sizeForPreset, toast, useProject, type VideoSizePreset } from '../../lib/store';
+import { sizeForPreset, toast, useProject, type VideoSizePreset } from '../../lib/store';
 import { Button, Callout, Card, EmptyState, Field, NumberField, Progress, SegmentedControl, Slider, Stat, Toggle } from '../../ui';
 import { useBitmaps } from './TimelineStep';
 
@@ -121,7 +121,7 @@ export function ExportStep() {
       lede={STEP_COPY.export.lede}
       headerAside={
         <div className="export-stats">
-          <Stat label="Duration" value={formatTimecode(seqLen / timeline.fps, timeline.fps)} />
+          <Stat label="Duration" value={(seqLen / timeline.fps).toFixed(2)} unit="s" />
           <Stat label="Frames" value={seqLen} />
           <Stat label="Rate" value={timeline.fps} unit="fps" />
         </div>

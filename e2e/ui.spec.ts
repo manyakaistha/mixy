@@ -165,6 +165,19 @@ test('walks all six steps and persists the project', async ({ page }) => {
   if (process.env.SHOTS) await captureScreens(page);
 });
 
+test('boots without mocks and every step renders with partial data', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/');
+  await expect(page.locator('.app')).toHaveAttribute('data-ready', '1', { timeout: 30_000 });
+  // A fresh project with no footage: every step must still render (empty states, no crash).
+  for (const step of STEPS) {
+    await gotoStep(page, step);
+    await expect(page.locator('#step-title')).toBeVisible();
+  }
+  expect(errors).toEqual([]);
+});
+
 async function captureScreens(page: Page) {
   const shoot = async (name: string) => {
     await page.waitForTimeout(450);

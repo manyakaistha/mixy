@@ -394,8 +394,8 @@
   height: 18px;
   flex: none;
   border-radius: var(--radius-pill);
-  background: var(--bg-sunken);
-  box-shadow: inset 0 0 0 var(--border-hair) var(--line-strong);
+  /* off state uses ink-3 so the control keeps ≥3:1 non-text contrast in both themes */
+  background: var(--ink-3);
   transition: background-color var(--dur-base) var(--ease-out);
 }
 .toggle__thumb {
@@ -405,13 +405,12 @@
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: var(--bg-raised);
+  background: #fff;
   box-shadow: var(--shadow-1), 0 1px 2px rgba(0, 0, 0, 0.2);
   transition: transform var(--dur-base) var(--ease-spring);
 }
 .toggle.is-on .toggle__track {
   background: var(--accent);
-  box-shadow: none;
 }
 .toggle.is-on .toggle__thumb {
   transform: translateX(14px);

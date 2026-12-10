@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { COPY, STEP_COPY } from '../copy';
 import { errorMessage, video } from '../services';
 import { StepFrame, Summary } from '../shell/StepFrame';
-import { formatBytes, toast, useProject } from '../../lib/store';
+import { formatBytes, projectPlan, toast, useProject } from '../../lib/store';
 import { Button, Callout, Card, Dropzone, Group, NumberField, Stat, useObjectUrl } from '../../ui';
 
 const VIDEO_ACCEPT = 'video/*,.mp4,.mov,.m4v,.webm,.mkv';
@@ -139,6 +139,7 @@ export function FootageStep() {
         </>
       }
       inspector={
+        <>
         <Group title={COPY.footage.trim}>
           <TrimBar duration={info.durationSec} start={ex.startSec} end={end} onChange={setTrim} />
           <div className="row">
@@ -147,6 +148,8 @@ export function FootageStep() {
           </div>
           <p className="field__hint">{COPY.footage.trimHint}</p>
         </Group>
+        <Consequence />
+        </>
       }
       footer={
         <>
@@ -161,6 +164,29 @@ export function FootageStep() {
         </>
       }
     />
+  );
+}
+
+/** "Always show the consequence": what this range turns into with the current sampling + sheet settings. */
+function Consequence() {
+  const project = useProject((s) => s.project)!;
+  const info = project.videoInfo!;
+  const ex = project.extraction;
+  let frames: number | null = null;
+  try {
+    frames = video.plannedFrameTimes(info, ex).length;
+  } catch {
+    frames = null;
+  }
+  const sheets = frames ? projectPlan(project, frames).plan?.sheetCount ?? null : null;
+  return (
+    <Group title="What you’ll draw">
+      <div className="consequence">
+        <Stat label={ex.mode === 'fps' ? `Frames at ${ex.fps} fps` : 'Frames'} value={frames ?? '—'} display />
+        <Stat label={`${project.sheet.paper.label} sheets`} value={sheets ?? '—'} display />
+      </div>
+      <p className="field__hint">Change the rate on the next step. Fewer frames means less drawing.</p>
+    </Group>
   );
 }
 
