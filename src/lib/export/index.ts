@@ -35,6 +35,20 @@ export interface ExportInput {
   sourceFrames?: Map<number, Blob>;
 }
 
+/**
+ * Draw one output frame: background, optional source frame underneath, then the scanned drawing,
+ * using the export settings' fit/background/overlay. Shared by the timeline player (preview) and the
+ * exporter, so what users preview is exactly what they export.
+ */
+export function composeFrame(
+  _ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  _scan: CanvasImageSource & { width: number; height: number },
+  _source: (CanvasImageSource & { width: number; height: number }) | null,
+  _settings: Pick<VideoExportSettings, 'width' | 'height' | 'fit' | 'background' | 'overlaySource'>,
+): void {
+  throw new NotImplementedError('composeFrame');
+}
+
 /** Encode the timeline to MP4 (WebCodecs) or WebM (MediaRecorder fallback). */
 export async function exportVideo(
   _input: ExportInput,
