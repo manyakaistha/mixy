@@ -6,6 +6,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { DEFAULT_FRAMES_EXPORT, DEFAULT_VIDEO_EXPORT } from '../../src/core/defaults';
 import type { Timeline, VideoExportSettings, VideoFormat } from '../../src/core/types';
 import {
+  composeFrame,
   detectCapabilities,
   exportFrames,
   exportVideoDetailed,
@@ -163,6 +164,36 @@ async function caps() {
   return { ...c, h264Config640: cfg?.codec ?? null };
 }
 
-const api = { caps, videoCheck, roundtripShape, hd, abortCheck, framesCheck };
+/** composeFrame: contain letterboxes onto the background, cover fills, overlay multiplies the scan over the source. */
+async function composeCheck() {
+  const px = (ctx: OffscreenCanvasRenderingContext2D, x: number, y: number) => Array.from(ctx.getImageData(x, y, 1, 1).data.slice(0, 3));
+  const scan = await createImageBitmap(await solidPng([255, 0, 0]));
+  const source = await createImageBitmap(await solidPng([0, 0, 255]));
+  const c = new OffscreenCanvas(640, 640);
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  const base = { width: 640, height: 640, background: '#00ff00', overlaySource: { enabled: false, opacity: 1, blend: 'multiply' as const } };
+  composeFrame(ctx, scan, null, { ...base, fit: 'contain' });
+  const contain = { top: px(ctx, 320, 10), centre: px(ctx, 320, 320) };
+  composeFrame(ctx, scan, null, { ...base, fit: 'cover' });
+  const cover = { top: px(ctx, 320, 10), centre: px(ctx, 320, 320) };
+  // Scan: white paper with a black stroke in the middle; multiply → paper shows the source, stroke stays black.
+  const paper = new OffscreenCanvas(320, 180);
+  const pctx = paper.getContext('2d')!;
+  pctx.fillStyle = '#fff';
+  pctx.fillRect(0, 0, 320, 180);
+  pctx.fillStyle = '#000';
+  pctx.fillRect(150, 80, 20, 20);
+  const paperBmp = await createImageBitmap(paper);
+  composeFrame(ctx, paperBmp, source, { ...base, fit: 'contain', overlaySource: { enabled: true, opacity: 1, blend: 'multiply' } });
+  const multiply = { paper: px(ctx, 100, 320), stroke: px(ctx, 320, 320), bar: px(ctx, 320, 10) };
+  composeFrame(ctx, paperBmp, source, { ...base, fit: 'contain', overlaySource: { enabled: true, opacity: 0.5, blend: 'normal' } });
+  const normalHalf = { paper: px(ctx, 100, 320) };
+  // Overlay enabled but no source: scan is drawn normally.
+  composeFrame(ctx, paperBmp, null, { ...base, fit: 'contain', overlaySource: { enabled: true, opacity: 0.5, blend: 'multiply' } });
+  const noSource = { paper: px(ctx, 100, 320) };
+  return { contain, cover, multiply, normalHalf, noSource };
+}
+
+const api = { composeCheck, caps, videoCheck, roundtripShape, hd, abortCheck, framesCheck };
 (window as unknown as { mixyExport: typeof api }).mixyExport = api;
 document.body.dataset.ready = '1';

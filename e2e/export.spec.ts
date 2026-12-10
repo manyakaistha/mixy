@@ -23,6 +23,20 @@ test('capabilities', async ({ page }) => {
   expect(typeof c.directoryPicker).toBe('boolean');
 });
 
+test('composeFrame: background, contain/cover fit, overlay blend + opacity', async ({ page }) => {
+  await open(page);
+  const r = await page.evaluate(() => (window as any).mixyExport.composeCheck());
+  console.log('compose', JSON.stringify(r));
+  expect(r.contain.top).toEqual([0, 255, 0]); // letterbox shows background
+  expect(r.contain.centre).toEqual([255, 0, 0]);
+  expect(r.cover.top).toEqual([255, 0, 0]); // cover fills the frame
+  expect(r.multiply.paper).toEqual([0, 0, 255]); // white paper × source = source
+  expect(r.multiply.stroke).toEqual([0, 0, 0]); // ink stays
+  expect(r.multiply.bar).toEqual([0, 255, 0]); // source uses the same fit → background in the letterbox
+  for (const [k, want] of [[0, 128], [1, 128], [2, 255]] as const) expect(Math.abs(r.normalHalf.paper[k] - want)).toBeLessThanOrEqual(2);
+  expect(r.noSource.paper).toEqual([255, 255, 255]);
+});
+
 test('MP4: 6 drawings on twos → 640×360, 0.5 s, right colour in the middle of every hold', async ({ page }) => {
   await open(page);
   const c = await page.evaluate(() => (window as any).mixyExport.caps());
