@@ -14,6 +14,20 @@
 
 Nothing leaves your machine: there's no server, no uploads and no network requests (the end-to-end tests fail on any off-origin request). Projects are saved in the browser (IndexedDB), so you can come back days later with your scans. The sheet codes alone are enough to recover your drawings, even in a fresh browser.
 
+## Mac app
+
+Download the DMG from the [latest release](../../releases/latest): **`Mixy-<version>-arm64.dmg`** for Apple Silicon (M1 and later) or **`-x64.dmg`** for Intel Macs. Open it and drag **Mixy** into **Applications**.
+
+The app isn't signed with an Apple Developer ID yet, so the first launch is blocked with "Apple could not verify Mixy…". To allow it once, either:
+- open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to Mixy, or
+- run `xattr -dr com.apple.quarantine /Applications/Mixy.app` in Terminal.
+
+The app is the same web app in a desktop shell (Electron, served from a private `app://mixy` origin), so it works fully offline. PDFs, videos and frame zips are saved to your **Downloads** folder. "Save to folder…" lets you pick any folder, and projects persist between launches.
+
+Build it yourself with `npm run app:build`, which writes `.dmg` and `.zip` files for arm64 and x64 to `release/`. `npm run app:dev` builds and opens the app without packaging it.
+
+## Develop
+
 ```bash
 npm install
 npm run dev        # http://localhost:5173
@@ -22,6 +36,7 @@ npm test           # unit tests
 npm run e2e        # Chromium end-to-end tests (needs: npx playwright install chromium)
 npm run e2e:prod   # end-to-end tests against the production build
 MIXY_ALL_BROWSERS=1 npx playwright test e2e/app.spec.ts   # real-app loop on Chromium, Firefox and WebKit
+npx playwright test e2e/electron.spec.ts                   # the packaged Mac app, end to end (after app:build)
 ```
 
 **Browsers:** the full loop (`e2e/app.spec.ts`, 3 tests) passes in Playwright's Chromium, Firefox and WebKit builds. "Save to folder…" needs Chromium's folder picker; Firefox and Safari get a `.zip` instead. MP4 export needs a secure context (https or localhost) and falls back to WebM otherwise. HEIC and TIFF scans aren't readable in Chrome: they're reported and skipped, and the rest of the batch still imports.

@@ -12,7 +12,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "e2e": "playwright test",
-    "e2e:prod": "playwright test -c playwright.prod.config.ts"
+    "e2e:prod": "playwright test -c playwright.prod.config.ts",
+    "app:dev": "npm run build && electron .",
+    "app:build": "npm run build && electron-builder --mac dmg zip --arm64 --x64"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.1",
@@ -36,9 +38,47 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "jsdom": "^31.0.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
     "vitest": "^5.1.2"
+  },
+  "main": "electron/main.cjs",
+  "author": "Mixy",
+  "build": {
+    "appId": "app.mixy.studio",
+    "productName": "Mixy",
+    "copyright": "Mixy",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json",
+      "!node_modules/**/*"
+    ],
+    "asar": true,
+    "mac": {
+      "category": "public.app-category.graphics-design",
+      "icon": "build/icon.png",
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "identity": "-",
+      "hardenedRuntime": false,
+      "artifactName": "${productName}-${version}-${arch}.${ext}",
+      "extendInfo": {
+        "NSHumanReadableCopyright": "Runs entirely on your Mac. No account, no uploads."
+      }
+    },
+    "dmg": {
+      "title": "Mixy ${version}",
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    }
   }
 }

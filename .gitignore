@@ -8,3 +8,4 @@ test-results
 .vite
 *.tsbuildinfo
 e2e/fixtures/scale-*.mp4
+release
