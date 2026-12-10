@@ -842,7 +842,8 @@
 /* ───────────────────────── Toast ───────────────────────── */
 .toaster {
   position: fixed;
-  right: var(--space-6);
+  /* sit over the canvas, never on top of the inspector's primary action */
+  right: calc(var(--inspector-width) + var(--space-6));
   bottom: var(--space-6);
   z-index: 50;
   display: flex;
@@ -864,6 +865,11 @@
   box-shadow: var(--shadow-3);
   font-size: var(--text-sm);
   animation: toast-in var(--dur-slow) var(--ease-spring);
+}
+@media (max-width: 1100px) {
+  .toaster {
+    right: var(--space-6);
+  }
 }
 @keyframes toast-in {
   from {

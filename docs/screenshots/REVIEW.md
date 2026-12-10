@@ -49,6 +49,7 @@ These screenshots are generated, not hand-made. To regenerate them, run `SHOTS=1
 | 2 | Deleting the open project briefly set `project = null` while steps were mounted | 🔴 | Open the next project first, then delete; App shows the booting placeholder if no project |
 | 3 | Scan crops wrapped one orphan drawing onto a second row (8 crops, 7 columns) | 🟢 | Crop grid is one row per sheet (≤8 columns; 4 at 760 px) |
 | 4 | Replacing the video left old frames marked "done" | 🟡 | `setVideo` clears `extractedWith`, so Frames shows *needs attention* until re-extracted |
+| 5 | Toasts (bottom-right) covered the inspector's sticky primary button; seen while probing the real video+sheets modules through the UI | 🟡 | The toaster sits over the canvas, offset by `--inspector-width` (≥1100 px) |
 | A7 | Keyboard path for holds/reorder was untested | 🟡 | e2e: ←/→ select, digit sets hold, Alt+←/→ reorders |
 | A8 | Known gaps (not fixed) | 🟢 | Toasts auto-dismiss (4 s, errors 7 s, dismissible); errors also leave inline state where it matters (sheet error, page status). The player canvas doesn't announce the current drawing. Small icon buttons are 28 px (meets the WCAG 2.2 AA 24 px target size, not the 2.5.5 AAA 44 px). |
 
