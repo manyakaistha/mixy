@@ -15,7 +15,7 @@ for (const c of CASES) {
   test(`round trip: ${c.name}`, async ({ page }) => {
     page.on('console', (m) => m.type() === 'error' && console.log('[page]', m.text()));
     await page.goto('/e2e/harness/roundtrip.html');
-    await page.waitForSelector('body[data-ready="1"]');
+    await page.waitForSelector('body[data-ready="1"]', { state: 'attached' });
     const r = await page.evaluate((d) => (window as any).mixyRoundTrip(d), c.damage);
     console.log(JSON.stringify({ case: c.name, ...r, colourErrors: r.colourErrors.slice(0, 5) }, null, 1));
     expect(r.frameCount).toBe(48);
