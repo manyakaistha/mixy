@@ -15,6 +15,9 @@ const SHOT_DIR = path.join(here, '../docs/screenshots');
 // 1×1 PNG: the mock scanner ignores pixels and returns its three canned pages.
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==', 'base64');
 
+// Several worktrees share this machine and port 5179; set UI_BASE_URL to target a specific dev server.
+if (process.env.UI_BASE_URL) test.use({ baseURL: process.env.UI_BASE_URL });
+
 const STEPS = ['footage', 'frames', 'sheets', 'scan', 'timeline', 'export'] as const;
 
 async function gotoStep(page: Page, step: (typeof STEPS)[number]) {
