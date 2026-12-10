@@ -117,6 +117,7 @@ export async function writeFrames(
   };
 
   const zipFiles: Zippable = {};
+  const zipBytes = new Map<number, Uint8Array>();
   const dir = dest.kind === 'directory' ? dest.handle : null;
   const writeFile = async (name: string, data: Blob) => {
     const fh = await dir!.getFileHandle(name, { create: true });
@@ -133,7 +134,12 @@ export async function writeFrames(
     const entry = manifest.frames[i];
     const blob = await encodeOnce(entry.frameIndex);
     if (dir) await writeFile(entry.file, blob);
-    else zipFiles[entry.file] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }];
+    else {
+      // Duplicates (expanded holds / ping-pong) share one byte buffer.
+      let bytes = zipBytes.get(entry.frameIndex);
+      if (!bytes) zipBytes.set(entry.frameIndex, (bytes = new Uint8Array(await blob.arrayBuffer())));
+      zipFiles[entry.file] = [bytes, { level: 0 }];
+    }
     onProgress?.({ phase: 'Encoding', done: i + 1, total });
   }
 

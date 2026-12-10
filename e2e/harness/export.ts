@@ -194,6 +194,30 @@ async function composeCheck() {
   return { contain, cover, multiply, normalHalf, noSource };
 }
 
-const api = { composeCheck, caps, videoCheck, roundtripShape, hd, abortCheck, framesCheck };
+/** Directory destination via OPFS (no picker needed in automation), JPEG format. */
+async function directoryCheck() {
+  const frames = await makeFrames();
+  const root = await navigator.storage.getDirectory();
+  const name = `export-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const dir = await root.getDirectoryHandle(name, { create: true });
+  const res = await exportFrames(
+    { timeline: timeline(COLOURS.length, 2), frames },
+    { ...DEFAULT_FRAMES_EXPORT, format: 'jpeg', quality: 0.9, prefix: 'shot_' },
+    { kind: 'directory', handle: dir },
+  );
+  const manifest = JSON.parse(await (await (await dir.getFileHandle('timeline.json')).getFile()).text()) as TimelineManifest;
+  const files: { name: string; type: string; magic: number[]; dist: number }[] = [];
+  for (const f of manifest.frames) {
+    const file = await (await dir.getFileHandle(f.file)).getFile();
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const bmp = await createImageBitmap(file);
+    files.push({ name: f.file, type: file.type, magic: Array.from(bytes.subarray(0, 3)), dist: dist(centrePixel(bmp, bmp.width, bmp.height), COLOURS[f.frameIndex]) });
+    bmp.close();
+  }
+  await root.removeEntry(name, { recursive: true });
+  return { count: res.count, zip: res.zip ?? null, manifest, files };
+}
+
+const api = { directoryCheck, composeCheck, caps, videoCheck, roundtripShape, hd, abortCheck, framesCheck };
 (window as unknown as { mixyExport: typeof api }).mixyExport = api;
 document.body.dataset.ready = '1';

@@ -124,3 +124,17 @@ for (const expandHolds of [false, true]) {
     }
   });
 }
+
+test('frames → directory handle (OPFS), JPEG: files written via createWritable + timeline.json', async ({ page }) => {
+  await open(page);
+  const r = await page.evaluate(() => (window as any).mixyExport.directoryCheck());
+  console.log('directory', JSON.stringify({ ...r, manifest: { ...r.manifest, frames: r.manifest.frames.length } }));
+  expect(r.count).toBe(6);
+  expect(r.zip).toBeNull();
+  expect(r.manifest.format).toBe('jpeg');
+  expect(r.files.map((f: { name: string }) => f.name)).toEqual([1, 2, 3, 4, 5, 6].map((n) => `shot_000${n}.jpg`));
+  for (const f of r.files) {
+    expect(f.magic).toEqual([0xff, 0xd8, 0xff]);
+    expect(f.dist, f.name).toBeLessThan(12);
+  }
+});
