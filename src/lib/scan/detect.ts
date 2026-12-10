@@ -8,11 +8,12 @@ import { BlobGrid, connectedComponents, type Blob, type Components } from './com
 import { findFinderCandidates, type FinderCandidate } from './finders';
 import { applyH, solveHomography } from './homography';
 import { adaptiveThreshold, downsample, toGray, type GrayImage } from './image';
-import { readSheetCode } from './qr';
+import { CODE_OFFSET_MM, readSheetCode } from './qr';
 
 /** Working resolution for marker search (longest edge, px). */
 const WORK_MAX = 2000;
 const MODULE_MM = LAYOUT_V1.markerMm / 7;
+const DEBUG_REFIT = typeof process !== 'undefined' && !!process.env?.DEBUG_REFIT;
 /** Marker centre inset from the paper edge, mm (13 for LAYOUT_V1). */
 const MARKER_INSET = LAYOUT_V1.marginMm + LAYOUT_V1.markerMm / 2;
 
@@ -133,8 +134,9 @@ function solidQuality(b: Blob, comps: Components, bin: Uint8Array, module: numbe
   const bw = b.maxX - b.minX + 1;
   const bh = b.maxY - b.minY + 1;
   if (Math.max(bw, bh) > 1.7 * Math.min(bw, bh)) return 0;
+  // A square rotated by θ fills 1/(|cos θ|+|sin θ|)² of its bounding box: 0.5 at 45°.
   const fill = b.area / (bw * bh);
-  if (fill < 0.55) return 0;
+  if (fill < 0.42) return 0;
   const expected = 9 * module * module;
   const sizeErr = Math.abs(Math.log(b.area / expected));
   if (sizeErr > Math.log(2.6)) return 0;
@@ -151,30 +153,51 @@ function solidQuality(b: Blob, comps: Components, bin: Uint8Array, module: numbe
   return Math.max(0, 1 - sizeErr) * fill;
 }
 
-function findSolid(comps: Components, grid: BlobGrid, bin: Uint8Array, t: Triple, finderCores: Set<number>): Point | null {
-  const m = (t.tl.module + t.tr.module + t.bl.module) / 3;
-  const pred = { x: t.tr.x + t.bl.x - t.tl.x, y: t.tr.y + t.bl.y - t.tl.y };
-  const R = 0.3 * Math.min(dist(t.tl, t.tr), dist(t.tl, t.bl));
-  // Directions along the right and bottom page edges, for an alignment cue under perspective.
-  const eRight = unit({ x: t.bl.x - t.tl.x, y: t.bl.y - t.tl.y });
-  const eBottom = unit({ x: t.tr.x - t.tl.x, y: t.tr.y - t.tl.y });
+/** Best solid-square blob near `pred` (working px) within radius R; optional edge-direction cue. */
+function findSolidNear(
+  comps: Components,
+  grid: BlobGrid,
+  bin: Uint8Array,
+  finderCores: Set<number>,
+  pred: Point,
+  R: number,
+  module: number,
+  edges?: { from1: Point; dir1: Point; from2: Point; dir2: Point },
+): Point | null {
   let best: Point | null = null;
   let bestScore = -Infinity;
   for (const b of grid.query(pred.x - R, pred.y - R, pred.x + R, pred.y + R)) {
     if (finderCores.has(b.id)) continue;
     const d = Math.hypot(b.cx - pred.x, b.cy - pred.y);
     if (d > R) continue;
-    const q = solidQuality(b, comps, bin, m);
+    const q = solidQuality(b, comps, bin, module);
     if (q <= 0) continue;
-    const a1 = angleBetween(unit({ x: b.cx - t.tr.x, y: b.cy - t.tr.y }), eRight);
-    const a2 = angleBetween(unit({ x: b.cx - t.bl.x, y: b.cy - t.bl.y }), eBottom);
-    const score = q - d / R - (a1 + a2) * 2;
+    let score = q - d / R;
+    if (edges) {
+      const a1 = angleBetween(unit({ x: b.cx - edges.from1.x, y: b.cy - edges.from1.y }), edges.dir1);
+      const a2 = angleBetween(unit({ x: b.cx - edges.from2.x, y: b.cy - edges.from2.y }), edges.dir2);
+      score -= (a1 + a2) * 2;
+    }
     if (score > bestScore) {
       bestScore = score;
       best = { x: b.cx, y: b.cy };
     }
   }
   return best;
+}
+
+function findSolid(comps: Components, grid: BlobGrid, bin: Uint8Array, t: Triple, finderCores: Set<number>): Point | null {
+  const m = (t.tl.module + t.tr.module + t.bl.module) / 3;
+  const pred = { x: t.tr.x + t.bl.x - t.tl.x, y: t.tr.y + t.bl.y - t.tl.y };
+  const R = 0.3 * Math.min(dist(t.tl, t.tr), dist(t.tl, t.bl));
+  // Directions along the right and bottom page edges, for an alignment cue under perspective.
+  const edges = {
+    from1: t.tr,
+    dir1: unit({ x: t.bl.x - t.tl.x, y: t.bl.y - t.tl.y }),
+    from2: t.bl,
+    dir2: unit({ x: t.tr.x - t.tl.x, y: t.tr.y - t.tl.y }),
+  };
+  return findSolidNear(comps, grid, bin, finderCores, pred, R, m, edges);
 }
 
 function unit(v: Point): Point {
@@ -207,7 +230,11 @@ export function homographyFromCorners(corners: Record<MarkerCorner, Point>, page
 }
 
 interface Attempt {
+  triple: Triple;
   detection: SheetDetection;
+  haveBr: boolean;
+  /** Image px of the decoded QR's centre (when the code was read). */
+  codeCenter: Point | null;
   hasPayload: boolean;
   /** Marker spacing agrees with the decoded page geometry. */
   consistent: boolean;
@@ -252,7 +279,7 @@ export function detectSheetImpl(image: RgbaImage, debug?: DetectDebug): SheetDet
   const rank = (a: Attempt) => (a.hasPayload ? (a.consistent ? 2 : 1) : 0);
   const better = (a: Attempt, b: Attempt) =>
     rank(a) !== rank(b) ? rank(a) > rank(b) : a.hasPayload ? a.scaleErr < b.scaleErr : a.detection.confidence > b.detection.confidence;
-  const codeCache = new Map<number, ReturnType<typeof readSheetCode>>();
+  const codeCache = new Map<number, CachedCode | null>();
   for (let ti = 0; ti < triples.length; ti++) {
     const t = triples[ti];
     if (debug) debug.triplesTried = ti + 1;
@@ -262,7 +289,129 @@ export function detectSheetImpl(image: RgbaImage, debug?: DetectDebug): SheetDet
     if (attempt.hasPayload && attempt.scaleErr < 0.06) break;
   }
   lap('triples+code');
+  if (best?.hasPayload && (!best.consistent || !best.haveBr)) {
+    const refit = refitWithPayload(best, cands, k, gray, comps, grid, bin, finderCores);
+    if (debug) (debug.attempts ??= []).push({ refit: refit ? refit.detection.confidence : null });
+    if (refit) best = refit;
+    lap('refit');
+  }
   return best ? best.detection : null;
+}
+
+interface CachedCode {
+  payload: SheetCodePayload;
+  /** QR centre in image px. */
+  center: Point;
+}
+
+/**
+ * Once the code is decoded we know the page geometry exactly. Anchor on BL and the QR centre
+ * (both reliable: the code was found at its fixed offset from BL), predict where the other
+ * markers must be, and pick the matching finder / solid candidates near those predictions.
+ * This recovers from a marker hidden by paint (its fake-finder replacement is then rejected)
+ * and from a BR the parallelogram guess missed. Needs ≥ 3 markers; the 4th is predicted.
+ */
+function refitWithPayload(
+  att: Attempt,
+  cands: FinderCandidate[],
+  k: number,
+  gray: GrayImage,
+  comps: Components,
+  grid: BlobGrid,
+  bin: Uint8Array,
+  finderCores: Set<number>,
+): Attempt | null {
+  const payload = att.detection.payload!;
+  const { pageWidthMm: W, pageHeightMm: H } = payload.geometry;
+  const mm = markerMm(W, H);
+  const codeMm = { x: MARKER_INSET + CODE_OFFSET_MM.dx + CODE_OFFSET_MM.size / 2, y: H - MARKER_INSET + CODE_OFFSET_MM.dy + CODE_OFFSET_MM.size / 2 };
+  const blModule = att.triple.bl.module; // working px
+  const found = new Map<MarkerCorner, Point>([['bl', att.detection.corners.bl]]);
+  const anchors = (): { src: Point[]; dst: Point[] } => {
+    const keys = [...found.keys()];
+    const src = keys.map((c) => mm[c]);
+    const dst = keys.map((c) => found.get(c)!);
+    if (keys.length < 2 && att.codeCenter) {
+      src.push(codeMm);
+      dst.push(att.codeCenter);
+    }
+    return { src, dst };
+  };
+  const predict = (c: MarkerCorner): Point | null => {
+    const { src, dst } = anchors();
+    if (src.length < 2) return null;
+    if (src.length >= 3) return applyH(solveHomography(src.slice(0, 3), dst.slice(0, 3)), mm[c].x, mm[c].y);
+    return applySimilarity(src[0], src[1], dst[0], dst[1], mm[c]);
+  };
+  const blImg = att.detection.corners.bl;
+  const findFinder = (c: MarkerCorner, frac: number) => {
+    const p = predict(c);
+    if (!p) return;
+    if (DEBUG_REFIT) console.log('refit predict', c, p);
+    const R = Math.max(10 * blModule * k, frac * dist(p, blImg));
+    let bestC: FinderCandidate | null = null;
+    let bestD = Infinity;
+    for (const f of cands) {
+      const r = f.module / blModule;
+      if (r > 1.6 || r < 1 / 1.6) continue;
+      const d = Math.hypot(f.x * k - p.x, f.y * k - p.y);
+      if (d < R && d < bestD) {
+        bestD = d;
+        bestC = f;
+      }
+    }
+    if (bestC) found.set(c, refineCentroid(gray, bestC.x * k, bestC.y * k, 2.0 * bestC.module * k, 1.0 * bestC.module * k));
+  };
+  let haveBr = false;
+  const findBr = (frac: number) => {
+    const p = predict('br');
+    if (!p) return;
+    if (DEBUG_REFIT) console.log('refit predict br', p);
+    const R = Math.max(10 * blModule, (frac * dist(p, blImg)) / k);
+    const solid = findSolidNear(comps, grid, bin, finderCores, { x: p.x / k, y: p.y / k }, R, blModule);
+    if (solid) {
+      found.set('br', refineCentroid(gray, solid.x * k, solid.y * k, 2.6 * blModule * k, blModule * k));
+      haveBr = true;
+    }
+  };
+  // Pass 1: loose radii from the short-baseline similarity; pass 2: tighter, from 3 markers.
+  findFinder('tl', 0.15);
+  findFinder('tr', 0.15);
+  if (found.size < 3) findBr(0.15);
+  if (found.size >= 3) {
+    if (!found.has('tl')) findFinder('tl', 0.06);
+    if (!found.has('tr')) findFinder('tr', 0.06);
+    if (!found.has('br')) findBr(0.06);
+  }
+  if (found.size < 3) return null;
+  const corners = {} as Record<MarkerCorner, Point>;
+  for (const c of ['tl', 'tr', 'bl', 'br'] as const) corners[c] = found.get(c) ?? predict(c)!;
+  const homography = solveHomography(
+    [...found.keys()].map((c) => mm[c]),
+    [...found.keys()].map((c) => found.get(c)!),
+  );
+  return {
+    ...att,
+    haveBr,
+    consistent: true,
+    scaleErr: 0,
+    detection: { corners, homography, payload, confidence: found.size === 4 ? 0.85 : 0.65 },
+  };
+}
+
+/** Similarity (rotation + uniform scale + translation) through two point pairs, applied to p. */
+function applySimilarity(s0: Point, s1: Point, d0: Point, d1: Point, p: Point): Point {
+  const sx = s1.x - s0.x;
+  const sy = s1.y - s0.y;
+  const dx = d1.x - d0.x;
+  const dy = d1.y - d0.y;
+  const den = sx * sx + sy * sy;
+  // complex z = (dx + i dy) / (sx + i sy)
+  const zr = (dx * sx + dy * sy) / den;
+  const zi = (dy * sx - dx * sy) / den;
+  const px = p.x - s0.x;
+  const py = p.y - s0.y;
+  return { x: d0.x + zr * px - zi * py, y: d0.y + zi * px + zr * py };
 }
 
 function evaluateTriple(
@@ -273,7 +422,7 @@ function evaluateTriple(
   grid: BlobGrid,
   bin: Uint8Array,
   finderCores: Set<number>,
-  codeCache: Map<number, ReturnType<typeof readSheetCode>>,
+  codeCache: Map<number, CachedCode | null>,
 ): Attempt {
   const module = ((t.tl.module + t.tr.module + t.bl.module) / 3) * k;
   const refineF = (c: FinderCandidate) => refineCentroid(gray, c.x * k, c.y * k, 2.0 * c.module * k, 1.0 * c.module * k);
@@ -299,7 +448,8 @@ function evaluateTriple(
   // The code sits next to BL, so its read depends (almost) only on which candidate is BL.
   let code = codeCache.get(t.bl.coreId);
   if (code === undefined) {
-    code = readSheetCode(gray, (x, y) => applyH(hp, x, y), markerMm(wProv, hProv).bl);
+    const r = readSheetCode(gray, (x, y) => applyH(hp, x, y), markerMm(wProv, hProv).bl);
+    code = r ? { payload: r.payload, center: applyH(hp, r.centerMm.x, r.centerMm.y) } : null;
     codeCache.set(t.bl.coreId, code);
   }
 
@@ -307,6 +457,9 @@ function evaluateTriple(
   let confidence = Math.max(0, Math.min(1, 0.5 + 0.5 * t.score)) * (0.6 + 0.4 * finderScore) * (haveBr ? 1 : 0.8);
   if (!code) {
     return {
+      triple: t,
+      haveBr,
+      codeCenter: null,
       hasPayload: false,
       consistent: false,
       scaleErr: Infinity,
@@ -323,7 +476,7 @@ function evaluateTriple(
   const consistent = scaleErr < 0.18;
   if (!consistent) confidence *= 0.3;
   const homography = homographyFromCorners(corners, W, H, haveBr);
-  return { hasPayload: true, consistent, scaleErr, detection: { corners, homography, payload, confidence } };
+  return { triple: t, haveBr, codeCenter: code.center, hasPayload: true, consistent, scaleErr, detection: { corners, homography, payload, confidence } };
 }
 
 function round01(n: number): number {

@@ -8,7 +8,9 @@ import { decodeSheetCode } from '../../core/sheetCode';
 import type { Point, SheetCodePayload } from '../../core/types';
 import { sampleGray, type GrayImage } from './image';
 
-type JsQR = (data: Uint8ClampedArray, w: number, h: number, o?: { inversionAttempts?: 'dontInvert' | 'onlyInvert' | 'attemptBoth' | 'invertFirst' }) => { data: string } | null;
+type Corner = { x: number; y: number };
+type JsQRResult = { data: string; location: { topLeftCorner: Corner; topRightCorner: Corner; bottomLeftCorner: Corner; bottomRightCorner: Corner } };
+type JsQR = (data: Uint8ClampedArray, w: number, h: number, o?: { inversionAttempts?: 'dontInvert' | 'onlyInvert' | 'attemptBoth' | 'invertFirst' }) => JsQRResult | null;
 
 // jsqr ships a webpack UMD bundle whose CommonJS export is { default: jsQR }; bundlers and Node
 // disagree on how that surfaces through `import default`, so resolve it defensively.
@@ -25,6 +27,8 @@ export const CODE_OFFSET_MM = { dx: 9, dy: -11, size: 16 } as const;
 export interface CodeReadResult {
   payload: SheetCodePayload;
   text: string;
+  /** Centre of the decoded QR in the caller's (provisional) mm frame. */
+  centerMm: Point;
 }
 
 function renderPatch(gray: GrayImage, mmToPx: (x: number, y: number) => Point, x0: number, y0: number, sizeMm: number, pxPerMm: number): { w: number; h: number; g: Uint8Array } {
@@ -79,21 +83,67 @@ function otsu(g: Uint8Array): number {
   return thr;
 }
 
-function tryDecode(g: Uint8Array, w: number, h: number): CodeReadResult | null {
-  const variants: Uint8Array[] = [g];
-  const t = otsu(g);
-  variants.push(g.map((v) => (v > t ? 255 : 0)));
-  // Contrast stretch between the 2nd and 98th percentile.
-  const sorted = Uint8Array.from(g).sort();
-  const lo = sorted[Math.floor(sorted.length * 0.02)];
-  const hi = sorted[Math.floor(sorted.length * 0.98)];
-  if (hi - lo > 10) variants.push(g.map((v) => Math.max(0, Math.min(255, ((v - lo) * 255) / (hi - lo)))));
-  for (const v of variants) {
-    const rgba = toRgba(v, 8, w, h);
+/** Separable box blur (radius r), used for unsharp masking and local means. */
+function boxBlur(g: Float32Array, w: number, h: number, r: number): Float32Array {
+  const tmp = new Float32Array(w * h);
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      let s = 0;
+      let n = 0;
+      for (let k = Math.max(0, x - r); k <= Math.min(w - 1, x + r); k++, n++) s += g[y * w + k];
+      tmp[y * w + x] = s / n;
+    }
+  for (let x = 0; x < w; x++)
+    for (let y = 0; y < h; y++) {
+      let s = 0;
+      let n = 0;
+      for (let k = Math.max(0, y - r); k <= Math.min(h - 1, y + r); k++, n++) s += tmp[k * w + x];
+      out[y * w + x] = s / n;
+    }
+  return out;
+}
+
+/** Unsharp mask: g + amount·(g − blur(g)), clamped. Undoes some scanner/camera softness. */
+function unsharp(g: Uint8Array, w: number, h: number, r: number, amount: number): Uint8Array {
+  const f = Float32Array.from(g);
+  const b = boxBlur(boxBlur(f, w, h, r), w, h, r);
+  return Uint8Array.from(f, (v, i) => Math.max(0, Math.min(255, v + amount * (v - b[i]))));
+}
+
+/** Local-mean binarisation with a window of ~`r` px radius. */
+function localBinarize(g: Uint8Array, w: number, h: number, r: number): Uint8Array {
+  const m = boxBlur(Float32Array.from(g), w, h, r);
+  return Uint8Array.from(g, (v, i) => (v > m[i] - 2 ? 255 : 0));
+}
+
+const PAD = 8;
+
+function tryDecode(g: Uint8Array, w: number, h: number, pxPerMm: number): { payload: SheetCodePayload; text: string; center: Point } | null {
+  const variants: (() => Uint8Array)[] = [];
+  variants.push(() => g);
+  variants.push(() => {
+    const t = otsu(g);
+    return g.map((v) => (v > t ? 255 : 0));
+  });
+  // A code module is ≥ ~0.48 mm; sharpen at about that scale, then binarise locally.
+  const r = Math.max(1, Math.round(0.3 * pxPerMm));
+  for (const amount of [1.5, 3, 6]) {
+    variants.push(() => unsharp(g, w, h, r, amount));
+    variants.push(() => localBinarize(unsharp(g, w, h, r, amount), w, h, Math.round(1.5 * pxPerMm)));
+  }
+  for (const make of variants) {
+    const v = make();
+    const rgba = toRgba(v, PAD, w, h);
     const res = jsQR(rgba.data, rgba.w, rgba.h, { inversionAttempts: 'dontInvert' });
     if (res?.data) {
       const payload = decodeSheetCode(res.data);
-      if (payload) return { payload, text: res.data };
+      if (payload) {
+        const L = res.location;
+        const cx = (L.topLeftCorner.x + L.topRightCorner.x + L.bottomLeftCorner.x + L.bottomRightCorner.x) / 4 - PAD;
+        const cy = (L.topLeftCorner.y + L.topRightCorner.y + L.bottomLeftCorner.y + L.bottomRightCorner.y) / 4 - PAD;
+        return { payload, text: res.data, center: { x: cx, y: cy } };
+      }
     }
   }
   return null;
@@ -110,8 +160,8 @@ export function readSheetCode(gray: GrayImage, mmToPx: (x: number, y: number) =>
     const y0 = bl.y + dy - margin;
     for (const s of [8, 6, 10, 12]) {
       const p = renderPatch(gray, mmToPx, x0, y0, size + 2 * margin, s);
-      const r = tryDecode(p.g, p.w, p.h);
-      if (r) return r;
+      const r = tryDecode(p.g, p.w, p.h, s);
+      if (r) return { payload: r.payload, text: r.text, centerMm: { x: x0 + r.center.x / s, y: y0 + r.center.y / s } };
     }
   }
   return null;

@@ -302,6 +302,10 @@ export interface DamageOptions {
   noiseSigma: number;
   brightness: number;
   contrast: number;
+  /** Uneven lighting: brightness falls off linearly by this fraction across the image (0..1). */
+  shading?: number;
+  /** Direction of the shading gradient, radians. */
+  shadingAngle?: number;
 }
 
 export interface DamagedScan {
@@ -381,12 +385,18 @@ export function damageScan(page: RgbaImage, o: DamageOptions, rng: Rng): Damaged
   }
   if (o.blurSigma > 0.05) for (const ch of [R, G, B]) gaussianBlur(ch, bw, bh, o.blurSigma);
   const out = new Uint8ClampedArray(n * 4);
+  const sh = o.shading ?? 0;
+  const sa = Math.cos(o.shadingAngle ?? 0);
+  const sb = Math.sin(o.shadingAngle ?? 0);
+  const span = Math.abs(sa) * bw + Math.abs(sb) * bh;
+  const c0 = Math.min(0, sa * bw) + Math.min(0, sb * bh);
   for (let i = 0; i < n; i++) {
     const noise = o.noiseSigma > 0 ? gaussian(rng) * o.noiseSigma : 0;
+    const light = sh > 0 ? 1 - (sh * (sa * (i % bw) + sb * Math.floor(i / bw) - c0)) / span : 1;
     const o4 = i * 4;
-    out[o4] = (R[i] - 128) * o.contrast + 128 + o.brightness + noise;
-    out[o4 + 1] = (G[i] - 128) * o.contrast + 128 + o.brightness + noise;
-    out[o4 + 2] = (B[i] - 128) * o.contrast + 128 + o.brightness + noise;
+    out[o4] = ((R[i] - 128) * o.contrast + 128 + o.brightness) * light + noise;
+    out[o4 + 1] = ((G[i] - 128) * o.contrast + 128 + o.brightness) * light + noise;
+    out[o4 + 2] = ((B[i] - 128) * o.contrast + 128 + o.brightness) * light + noise;
     out[o4 + 3] = 255;
   }
   return { image: { width: bw, height: bh, data: out }, pageToImage: H };
